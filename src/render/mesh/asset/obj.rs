@@ -141,6 +141,7 @@ impl Reader {
                         p,
                         n: Vec3::ZERO,
                         rgb,
+                        uv: Vec2::ZERO,
                     }
                     .validate()?,
                 );
@@ -203,6 +204,7 @@ pub(super) fn parse(text: &str) -> Result<Model> {
     };
     reader.model.materials.push(Material {
         base: Vec3::ONE,
+        texture: None,
         emission: Vec3::ZERO,
         metallic: 0.,
         roughness: 0.65,

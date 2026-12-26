@@ -1,7 +1,8 @@
 //! Import an immutable, bounded triangle soup. Positions and normals here are in
 //! the file's scene space, before fitting the object to a Strikeframe layer.
+use super::texture::{self, Image, Texture};
 use crate::scene::Result;
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -22,6 +23,7 @@ const MAX_PARTS: usize = 4096;
 #[derive(Clone, Copy)]
 pub(super) struct Material {
     pub base: Vec3,
+    pub texture: Option<Texture>,
     pub emission: Vec3,
     pub metallic: f32,
     pub roughness: f32,
@@ -33,10 +35,14 @@ pub(super) struct Vertex {
     pub p: Vec3,
     pub n: Vec3,
     pub rgb: Vec3,
+    pub uv: Vec2,
 }
 
 impl Vertex {
     fn validate(self) -> Result<Self> {
+        if !self.uv.is_finite() || self.uv.abs().max_element() > 1e8 {
+            return Err("expected finite TEXCOORD_0 within ±1e8".into());
+        }
         if !self.p.is_finite()
             || self.p.abs().max_element() > 1e8
             || !self.n.is_finite()
@@ -62,6 +68,7 @@ pub(super) struct Face {
 pub(super) struct Model {
     pub faces: Vec<Face>,
     pub materials: Vec<Material>,
+    pub images: Vec<Image>,
     pub center: Vec3,
     pub half: f32,
     vertices: usize,
@@ -70,6 +77,10 @@ pub(super) struct Model {
 }
 
 impl Model {
+    pub fn texture_bytes(&self) -> usize {
+        self.images.iter().map(Image::bytes).sum()
+    }
+
     fn part(&mut self, name: &str, first: usize) -> Result<()> {
         if self.parts.len() >= MAX_PARTS || name.len() > 1024 {
             return Err("maximum 4096 parts and 1024 bytes per part name".into());
@@ -129,9 +140,9 @@ impl Model {
         Ok(data)
     }
 
-    fn parse(path: &Path, data: &[u8]) -> Result<Self> {
+    fn parse(path: &Path, data: &[u8], texture_limit: usize) -> Result<Self> {
         let mut model = match extension(path).as_str() {
-            "glb" => glb::parse(data)?,
+            "glb" => glb::parse(data, texture_limit)?,
             "obj" => obj::parse(std::str::from_utf8(data).map_err(|_| "OBJ must be UTF-8 text")?)?,
             _ => return Err("expected .glb or .obj mesh".into()),
         };
@@ -179,7 +190,7 @@ fn stamp(path: &Path) -> Result<Stamp> {
 pub fn asset_info(path: &Path) -> Result<Value> {
     let (meta, m) = (|| -> Result<_> {
         let meta = stamp(path)?;
-        let model = Model::parse(path, &Model::read(path, meta.len)?)?;
+        let model = Model::parse(path, &Model::read(path, meta.len)?, texture::MAX_RESIDENT)?;
         Ok((meta, model))
     })()
     .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -190,7 +201,7 @@ pub fn asset_info(path: &Path) -> Result<Value> {
         .take(32)
         .map(|(name, n)| json!({"name":name.chars().take(80).collect::<String>(),"triangles":n}))
         .collect();
-    Ok(json!({
+    let mut result = json!({
         "path":path,"format":extension(path),"bytes":meta.len,"vertices":m.vertices,
         "triangles":m.faces.len(),"degenerate":m.attempted-m.faces.len(),
         "materials":m.faces.iter().map(|f|f.material).collect::<std::collections::HashSet<_>>().len(),
@@ -198,7 +209,21 @@ pub fn asset_info(path: &Path) -> Result<Value> {
         "bounds":[lo.to_array(),hi.to_array()],"center":m.center.to_array(),
         "radius_1_scale":1./m.half,
         "hint":"radius=1 centers the mesh and fits its longest axis to 2 world units"
-    }))
+    });
+    if !m.images.is_empty() {
+        let sizes: Vec<_> = m
+            .images
+            .iter()
+            .take(32)
+            .map(|i| [i.width, i.height])
+            .collect();
+        result["textures"] = json!({
+            "images": m.images.len(), "sizes": sizes, "decoded_bytes": m.texture_bytes(),
+            "triangles": m.faces.iter().filter(|f| m.materials[f.material].texture.is_some()).count(),
+            "profile": "opaque PNG base color, sRGB, TEXCOORD_0, nearest/linear without mipmaps"
+        });
+    }
+    Ok(result)
 }
 
 struct Entry {
@@ -220,7 +245,7 @@ impl Cache {
     pub(in crate::render) fn begin_frame(&mut self) {
         self.frame = self.frame.wrapping_add(1);
     }
-    pub(super) fn get(&mut self, path: &Path) -> Result<Arc<Model>> {
+    pub(super) fn get(&mut self, path: &Path, textures_left: usize) -> Result<Arc<Model>> {
         let cached = self.entries.get_mut(path);
         if let Some(entry) = cached.as_ref()
             && entry.frame == self.frame
@@ -258,7 +283,19 @@ impl Cache {
             Some(data) => data,
             None => Model::read(path, meta.len)?,
         };
-        let model = Arc::new(Model::parse(path, &data)?);
+        // Reclaim idle textures before decoding a potentially full-size GLB.
+        // Live instances already count against textures_left in geometry().
+        let idle = self
+            .entries
+            .values()
+            .filter(|e| Arc::strong_count(&e.model) == 1)
+            .map(|e| e.model.texture_bytes())
+            .sum::<usize>();
+        if idle > textures_left.saturating_sub(texture::MAX_PIXELS * 4) {
+            self.entries
+                .retain(|_, e| e.model.images.is_empty() || Arc::strong_count(&e.model) > 1);
+        }
+        let model = Arc::new(Model::parse(path, &data, textures_left)?);
         let recent = fresh.then_some(data);
         let bytes = self
             .entries

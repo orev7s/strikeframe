@@ -46,6 +46,7 @@ fn clip(c: &Canvas, vertices: [Vertex; 3]) -> ([Vertex; 4], usize) {
                 p: a.p.lerp(b.p, t),
                 n: a.n.lerp(b.n, t),
                 rgb: a.rgb.lerp(b.rgb, t),
+                uv: a.uv.lerp(b.uv, t),
             };
             k += 1;
         }
@@ -170,6 +171,16 @@ fn raster(
     let edges = [(b, d), (d, a), (a, b)];
     let top_left = edges.map(|(u, v)| v.y < u.y || (u.y == v.y && v.x > u.x));
     let [v0, v1, v2] = tri.verts;
+    let mat = obj.model.materials[tri.material];
+    let texture = mat.texture.map(|t| {
+        // Derivatives of the three unnormalized perspective weights. Only
+        // mixed min/mag filters need the projected size of a texel.
+        let derivatives = t.sampler.mixed().then(|| {
+            let grad = edges.map(|(u, v)| (v - u).as_vec2().perp());
+            [grad.map(|g| g.x), grad.map(|g| g.y)].map(|axis| Vec3::from_array(axis) * z_inv)
+        });
+        (&obj.model.images[t.image], t.sampler, derivatives)
+    });
     for y in oy.max(y0)..(oy + TILE).min(y1) {
         for x in ox.max(x0)..(ox + TILE).min(x1) {
             let i = y * c.w + x;
@@ -205,14 +216,18 @@ fn raster(
                 let interp = |u: Vec3, v: Vec3, w: Vec3| u * bary.x + v * bary.y + w * bary.z;
                 let pos = interp(v0.p, v1.p, v2.p);
                 let n = interp(v0.n, v1.n, v2.n).normalize_or_zero();
-                let color = interp(v0.rgb, v1.rgb, v2.rgb);
-                let radiance = shade(
-                    obj.model.materials[tri.material],
-                    &obj.brush,
-                    color,
-                    n,
-                    (eye - pos).normalize_or_zero(),
-                );
+                let mut color = interp(v0.rgb, v1.rgb, v2.rgb);
+                if let Some((image, sampler, derivatives)) = texture {
+                    let uv = v0.uv * bary.x + v1.uv * bary.y + v2.uv * bary.z;
+                    // Quotient rule for UV = sum(w_i * uv_i) / sum(w_i).
+                    let gradients = derivatives.map(|d| {
+                        d.map(|g| {
+                            ((v0.uv - uv) * g.x + (v1.uv - uv) * g.y + (v2.uv - uv) * g.z) / sum
+                        })
+                    });
+                    color *= sampler.sample(image, uv, gradients);
+                }
+                let radiance = shade(mat, &obj.brush, color, n, (eye - pos).normalize_or_zero());
                 *hit = Hit {
                     depth,
                     rgb: radiance,
@@ -346,6 +361,7 @@ mod tests {
             p,
             n: -forward,
             rgb,
+            uv: vec2(rgb.y, rgb.z),
         };
         let a = v(origin + forward * (NEAR - 0.25) + up, Vec3::X);
         let b = v(origin + forward * (NEAR + 0.25) + right, Vec3::Y);
@@ -355,8 +371,83 @@ mod tests {
         assert!(clipped.iter().all(|v| c.project(v.p).z >= NEAR - 1e-5));
         assert!(clipped[0].rgb.abs_diff_eq(vec3(0.5, 0.5, 0.), 1e-5));
         assert!(clipped[3].rgb.abs_diff_eq(vec3(0.5, 0., 0.5), 1e-5));
+        assert!(clipped[0].uv.abs_diff_eq(vec2(0.5, 0.), 1e-5));
+        assert!(clipped[3].uv.abs_diff_eq(vec2(0., 0.5), 1e-5));
         assert_eq!(clip(&c, [a, a, d]).1, 3);
         assert_eq!(clip(&c, [a, a, a]).1, 0);
+    }
+
+    #[test]
+    fn perspective_uv_vertex_color_and_factor_reach_the_same_shading_sample() {
+        let plate = Plate::new(View {
+            size: (32, 32),
+            bg: Backdrop::Clear,
+            reverse: false,
+            samples: 1,
+            shutter: 0.,
+        });
+        let canvas = Canvas::new(&plate);
+        let mut png = Vec::new();
+        let mut enc = png::Encoder::new(&mut png, 2, 1);
+        enc.set_color(png::ColorType::Rgba);
+        enc.write_header()
+            .unwrap()
+            .write_image_data(&[255, 0, 0, 0, 0, 255, 0, 255])
+            .unwrap();
+        let mut model = Model::default();
+        model.half = 1.;
+        model
+            .images
+            .push(texture::Image::decode(&png, &mut 2, 8).unwrap());
+        let mat = Material {
+            base: vec3(0.4, 0.6, 0.8),
+            metallic: 0.,
+            roughness: 0.6,
+            emission: Vec3::ZERO,
+            two_sided: true,
+            texture: Some(texture::Texture {
+                image: 0,
+                sampler: Default::default(),
+            }),
+        };
+        model.materials.push(mat);
+        let doc =
+            crate::scene::Document::parse("scene Test\nmesh p path=plate.glb color=#efb").unwrap();
+        let scene = Scene::compile(&doc, Path::new(".")).unwrap();
+        let brush = Brush::evaluate(&scene.layers[0], 0.3);
+        let obj = Instance {
+            pose: Pose::new(&model, &brush),
+            model: Arc::new(model),
+            brush,
+            opacity: 1.,
+            mask: None,
+            matte: None,
+        };
+        let vertex = |u, rgb| Vertex {
+            p: Vec3::ZERO,
+            n: Vec3::Z,
+            rgb,
+            uv: vec2(u, 0.5),
+        };
+        let triangle = Triangle {
+            verts: [
+                vertex(0.25, Vec3::X),
+                vertex(0.75, Vec3::Y),
+                vertex(0.25, Vec3::ONE),
+            ],
+            screen: [vec3(0., 0., 1.), vec3(0.5, 0., 8.), vec3(0., 1., 1.)],
+            layer: 0,
+            material: 0,
+            bounds: (0, 0, 1, 1),
+        };
+        let mut hit = [[Hit::default(); 4]; 1];
+        raster(&canvas, Vec3::Z, (0, 0), &obj, &triangle, &mut hit);
+        // At (.375,.125), affine weights are (1,6,1)/8. The far green
+        // vertex has depth 8, so dividing by z gives (4,3,4)/11 instead.
+        let texel = vec3(8., 3., 0.) / 11.;
+        let tint = vec3(8., 7., 4.) / 11.;
+        let expected = shade(mat, &obj.brush, texel * tint, Vec3::Z, Vec3::Z);
+        assert!(hit[0][0].rgb.abs_diff_eq(expected, 1e-6));
     }
 
     #[test]

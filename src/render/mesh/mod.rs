@@ -1,6 +1,7 @@
 //! Geometry pass and surface effects for local 3D assets.
 mod asset;
 mod raster;
+mod texture;
 pub(super) use asset::Cache;
 pub use asset::asset_info;
 
@@ -35,7 +36,7 @@ impl Pose {
         Vertex {
             p: self.translation + self.rotation * ((v.p - self.center) * self.scale),
             n: self.rotation * v.n,
-            rgb: v.rgb,
+            ..v
         }
     }
 }
@@ -60,6 +61,10 @@ pub(super) fn geometry<'a>(
 ) -> Result<()> {
     let mut objects = Vec::new();
     let mut faces = 0;
+    let mut textures_left = texture::MAX_RESIDENT;
+    // Keep one decoded asset per path for this sample even if pressure from
+    // other meshes evicts its source bytes from the warm cache.
+    let mut models = HashMap::<PathBuf, Arc<Model>>::new();
     for l in &scene.layers {
         if l.kind != Kind::Mesh || !l.visible || time < l.start || time >= l.end() || l.force == 0.
         {
@@ -73,9 +78,18 @@ pub(super) fn geometry<'a>(
         let path = scene
             .base
             .join(l.path.as_ref().ok_or("mesh requires path")?);
-        let model = cache
-            .get(&path)
-            .map_err(|e| format!("{} ({}): {e}", l.id, path.display()))?;
+        let model = if let Some(model) = models.get(&path) {
+            model.clone()
+        } else {
+            let model = cache
+                .get(&path, textures_left)
+                .map_err(|e| format!("{} ({}): {e}", l.id, path.display()))?;
+            textures_left = textures_left
+                .checked_sub(model.texture_bytes())
+                .ok_or_else(|| format!("{}: {}", l.id, texture::TOO_LARGE))?;
+            models.insert(path, model.clone());
+            model
+        };
         faces += model.faces.len();
         if faces > 500_000 || objects.len() >= 16 {
             return Err(format!(
@@ -145,6 +159,7 @@ fn birth(model: &Model, rng: &mut Random) -> Vertex {
         p: a.p.lerp(b.p.lerp(c.p, v), u),
         n: a.n.lerp(b.n.lerp(c.n, v), u).normalize_or_zero(),
         rgb: a.rgb.lerp(b.rgb.lerp(c.rgb, v), u),
+        uv: a.uv.lerp(b.uv.lerp(c.uv, v), u),
     }
 }
 fn sparks(c: &mut Canvas, model: &Model, b: &Brush<'_>) {

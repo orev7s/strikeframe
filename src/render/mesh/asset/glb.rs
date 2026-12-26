@@ -24,8 +24,33 @@ struct Document {
     extensions_required: Vec<String>,
     animations: Option<serde::de::IgnoredAny>,
     skins: Option<serde::de::IgnoredAny>,
-    images: Option<serde::de::IgnoredAny>,
-    textures: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    images: Vec<ImageDef>,
+    #[serde(default)]
+    textures: Vec<TextureDef>,
+    #[serde(default)]
+    samplers: Vec<texture::SamplerDef>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImageDef {
+    uri: Option<String>,
+    buffer_view: Option<usize>,
+    mime_type: Option<String>,
+}
+#[derive(Deserialize)]
+struct TextureDef {
+    source: Option<usize>,
+    sampler: Option<usize>,
+    extensions: Option<serde::de::IgnoredAny>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BaseColorTexture {
+    index: usize,
+    #[serde(default)]
+    tex_coord: usize,
+    extensions: Option<serde::de::IgnoredAny>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +72,7 @@ struct View {
     byte_offset: usize,
     byte_length: usize,
     byte_stride: Option<usize>,
+    target: Option<u32>,
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,7 +111,7 @@ struct Pbr {
     base_color_factor: Option<[f32; 4]>,
     metallic_factor: Option<f32>,
     roughness_factor: Option<f32>,
-    base_color_texture: Option<serde::de::IgnoredAny>,
+    base_color_texture: Option<BaseColorTexture>,
     metallic_roughness_texture: Option<serde::de::IgnoredAny>,
 }
 #[derive(Deserialize)]
@@ -121,21 +147,37 @@ struct Scene {
 
 const STRENGTH: &str = "KHR_materials_emissive_strength";
 impl Surface {
-    fn read(&self) -> Result<Material> {
+    fn read(&self, textures: &[Texture]) -> Result<Material> {
         let p = &self.pbr_metallic_roughness;
         if self.alpha_mode.as_deref().unwrap_or("OPAQUE") != "OPAQUE" {
             return Err(
                 "only OPAQUE GLB materials are supported. Use layer opacity to fade a mesh".into(),
             );
         }
-        if self.normal_texture.is_some()
-            || self.emissive_texture.is_some()
-            || self.occlusion_texture.is_some()
-            || p.base_color_texture.is_some()
-            || p.metallic_roughness_texture.is_some()
-        {
-            return Err("texture maps unsupported. Export flat materials or vertex colors".into());
+        for (name, map) in [
+            ("normalTexture", &self.normal_texture),
+            ("emissiveTexture", &self.emissive_texture),
+            ("occlusionTexture", &self.occlusion_texture),
+            ("metallicRoughnessTexture", &p.metallic_roughness_texture),
+        ] {
+            if map.is_some() {
+                return Err(format!(
+                    "unsupported {name}. Export only an opaque PNG base color map"
+                ));
+            }
         }
+        let texture = if let Some(slot) = &p.base_color_texture {
+            if slot.tex_coord != 0 || slot.extensions.is_some() {
+                return Err("use TEXCOORD_0 for base color and bake any texture transforms".into());
+            }
+            Some(
+                *textures
+                    .get(slot.index)
+                    .ok_or_else(|| format!("no base color texture {}", slot.index))?,
+            )
+        } else {
+            None
+        };
         if let Some(name) = self.extensions.keys().find(|s| *s != STRENGTH) {
             return Err(format!("unsupported material extension {name}"));
         }
@@ -157,6 +199,7 @@ impl Surface {
         }
         Ok(Material {
             base: Vec3::new(r, g, b),
+            texture,
             emission: Vec3::from_array(self.emissive_factor) * strength,
             metallic,
             roughness,
@@ -211,25 +254,104 @@ impl Stream<'_> {
             _ => word(bytes) as usize,
         }
     }
-    fn vec3(&self, i: usize) -> Vec3 {
+    fn components<const N: usize>(&self, i: usize) -> [f32; N] {
         let b = self.element(i);
-        let read = |k: usize| {
+        std::array::from_fn(|k| {
             let bytes = &b[k * self.bytes..];
             match self.bytes {
                 1 => f32::from(bytes[0]) / 255.,
                 2 => f32::from(u16::from_le_bytes(bytes[..2].try_into().unwrap())) / 65535.,
                 _ => f32::from_bits(word(bytes)),
             }
-        };
-        Vec3::new(read(0), read(1), read(2))
+        })
+    }
+    fn vec3(&self, i: usize) -> Vec3 {
+        Vec3::from_array(self.components(i))
     }
 }
 
 struct Reader<'a> {
     doc: Document,
     bin: &'a [u8],
+    texture_limit: usize,
 }
 impl Reader<'_> {
+    fn textures(&self, model: &mut Model) -> Result<Vec<Texture>> {
+        let d = &self.doc;
+        if d.images.len() > 128 || d.samplers.len() > 1024 || d.textures.len() > 1024 {
+            return Err("GLB exceeds 128 images or 1024 textures/samplers".into());
+        }
+        let samplers = d
+            .samplers
+            .iter()
+            .enumerate()
+            .map(|(i, s)| s.read().map_err(|e| format!("sampler {i}: {e}")))
+            .collect::<Result<Vec<_>>>()?;
+        let mut remaining = texture::MAX_PIXELS;
+        let mut bytes_left = self.texture_limit;
+        let mut compressed = 0;
+        let mut ranges = HashMap::new();
+        let mut sources = Vec::new();
+        for (i, image) in d.images.iter().enumerate() {
+            if image.uri.is_some() || image.mime_type.as_deref() != Some("image/png") {
+                return Err(format!(
+                    "image {i}: embed a PNG in a GLB bufferView, without a URI"
+                ));
+            }
+            let view = image
+                .buffer_view
+                .and_then(|id| d.buffer_views.get(id))
+                .ok_or_else(|| format!("image {i}: missing GLB bufferView"))?;
+            if view.buffer != 0
+                || view.byte_stride.is_some()
+                || view.target.is_some()
+                || view.byte_offset > self.bin.len()
+                || view.byte_length > self.bin.len() - view.byte_offset
+            {
+                return Err(format!(
+                    "image {i}: invalid PNG bufferView range, stride or target"
+                ));
+            }
+            let key = (view.byte_offset, view.byte_length);
+            // Repeated materials and even repeated image definitions can share one view.
+            if let Some(&index) = ranges.get(&key) {
+                sources.push(index);
+                continue;
+            }
+            compressed += view.byte_length;
+            if compressed > MAX_BYTES as usize {
+                return Err("GLB image views exceed 32 MiB".into());
+            }
+            let data = &self.bin[view.byte_offset..][..view.byte_length];
+            let decoded = Image::decode(data, &mut remaining, bytes_left)
+                .map_err(|e| format!("image {i} PNG: {e}"))?;
+            bytes_left -= decoded.bytes();
+            sources.push(model.images.len());
+            ranges.insert(key, model.images.len());
+            model.images.push(decoded);
+        }
+        d.textures
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                if t.extensions.is_some() {
+                    return Err(format!("texture {i}: remove extensions and embed a PNG"));
+                }
+                let image = *t
+                    .source
+                    .and_then(|j| sources.get(j))
+                    .ok_or_else(|| format!("texture {i}: missing source image"))?;
+                let sampler = match t.sampler {
+                    Some(j) => *samplers
+                        .get(j)
+                        .ok_or_else(|| format!("texture {i}: no sampler {j}"))?,
+                    None => texture::Sampler::default(),
+                };
+                Ok(Texture { image, sampler })
+            })
+            .collect()
+    }
+
     fn stream(&self, id: usize, semantic: &str) -> Result<Stream<'_>> {
         let a = self
             .doc
@@ -241,10 +363,15 @@ impl Reader<'_> {
         }
         let indices = semantic == "indices";
         let bytes = match (a.component_type, a.normalized, semantic, a.kind.as_str()) {
-            (5121, false, "indices", "SCALAR") | (5121, true, "COLOR_0", "VEC3" | "VEC4") => 1,
-            (5123, false, "indices", "SCALAR") | (5123, true, "COLOR_0", "VEC3" | "VEC4") => 2,
+            (5121, false, "indices", "SCALAR")
+            | (5121, true, "COLOR_0", "VEC3" | "VEC4")
+            | (5121, true, "TEXCOORD_0", "VEC2") => 1,
+            (5123, false, "indices", "SCALAR")
+            | (5123, true, "COLOR_0", "VEC3" | "VEC4")
+            | (5123, true, "TEXCOORD_0", "VEC2") => 2,
             (5125, false, "indices", "SCALAR")
             | (5126, false, "COLOR_0", "VEC3" | "VEC4")
+            | (5126, false, "TEXCOORD_0", "VEC2")
             | (5126, false, "POSITION" | "NORMAL", "VEC3") => 4,
             _ => {
                 return Err(format!(
@@ -256,6 +383,7 @@ impl Reader<'_> {
         let size = bytes
             * match a.kind.as_str() {
                 "SCALAR" => 1,
+                "VEC2" => 2,
                 "VEC3" => 3,
                 _ => 4,
             };
@@ -307,8 +435,17 @@ impl Reader<'_> {
         let pos = attr("POSITION")?.ok_or("missing POSITION attribute")?;
         let normals = attr("NORMAL")?;
         let colors = attr("COLOR_0")?;
+        let uv = if model.materials[material].texture.is_some() {
+            Some(
+                attr("TEXCOORD_0")?
+                    .ok_or("missing TEXCOORD_0. Export UVs for the base color map")?,
+            )
+        } else {
+            None
+        };
         if normals.as_ref().is_some_and(|v| v.count != pos.count)
             || colors.as_ref().is_some_and(|v| v.count != pos.count)
+            || uv.as_ref().is_some_and(|v| v.count != pos.count)
         {
             return Err("vertex attribute counts differ".into());
         }
@@ -337,6 +474,9 @@ impl Reader<'_> {
                     p: m.transform_point3(pos.vec3(i)),
                     n,
                     rgb: colors.as_ref().map_or(Vec3::ONE, |v| v.vec3(i)),
+                    uv: uv
+                        .as_ref()
+                        .map_or(Vec2::ZERO, |v| Vec2::from_array(v.components(i))),
                 }
                 .validate()
             })
@@ -367,13 +507,13 @@ impl Reader<'_> {
         if d.animations.is_some() || d.skins.is_some() {
             return Err("animations and skins unsupported. Export a static mesh".into());
         }
-        if d.textures.is_some() || d.images.is_some() {
-            return Err(
-                "GLB textures unsupported. Export material factors or vertex colors".into(),
-            );
-        }
         for ext in d.extensions_required.iter().chain(&d.extensions_used) {
             if ext != STRENGTH {
+                if ext == "KHR_texture_transform" {
+                    return Err(
+                        "unsupported KHR_texture_transform. Bake transforms into TEXCOORD_0".into(),
+                    );
+                }
                 return Err(format!("unsupported glTF extension {ext}"));
             }
         }
@@ -381,10 +521,15 @@ impl Reader<'_> {
             return Err("GLB exceeds 4096 nodes/meshes or 1024 materials".into());
         }
         let mut model = Model::default();
-        for surface in &d.materials {
-            model.materials.push(surface.read()?);
+        let textures = self.textures(&mut model)?;
+        for (i, surface) in d.materials.iter().enumerate() {
+            model.materials.push(
+                surface
+                    .read(&textures)
+                    .map_err(|e| format!("material {i}: {e}"))?,
+            );
         }
-        model.materials.push(Surface::default().read()?);
+        model.materials.push(Surface::default().read(&textures)?);
         let mut parent = vec![false; d.nodes.len()];
         for n in &d.nodes {
             for &id in &n.children {
@@ -474,7 +619,7 @@ fn chunk<'a>(data: &mut &'a [u8], tag: &[u8; 4]) -> Result<&'a [u8]> {
     *data = rest;
     Ok(payload)
 }
-pub(super) fn parse(data: &[u8]) -> Result<Model> {
+pub(super) fn parse(data: &[u8], texture_limit: usize) -> Result<Model> {
     if data.len() < 12
         || &data[..4] != b"glTF"
         || word(&data[4..]) != 2
@@ -499,6 +644,7 @@ pub(super) fn parse(data: &[u8]) -> Result<Model> {
     Reader {
         doc,
         bin: &bin[..len],
+        texture_limit,
     }
     .build()
 }
@@ -506,6 +652,10 @@ pub(super) fn parse(data: &[u8]) -> Result<Model> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(data: &[u8]) -> Result<Model> {
+        super::parse(data, texture::MAX_RESIDENT)
+    }
 
     fn encoded(doc: &Value, bin: &[u8]) -> Vec<u8> {
         let mut bytes = b"glTF".to_vec();
@@ -621,5 +771,145 @@ mod tests {
             d[key] = value;
             assert!(parse(&encoded(&d, &bin)).is_err(), "{key}");
         }
+    }
+
+    fn painted() -> (Value, Vec<u8>) {
+        let (mut doc, mut bin) = fixture();
+        // VEC2 UBYTE with four-byte vertex alignment.
+        bin.extend([0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0]);
+        let start = bin.len();
+        let mut encoder = png::Encoder::new(&mut bin, 1, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&[255, 0, 0])
+            .unwrap();
+        let bytes = bin.len() - start;
+        doc["buffers"][0]["byteLength"] = json!(bin.len());
+        bin.resize(bin.len().next_multiple_of(4), 0);
+        let views = doc["bufferViews"].as_array_mut().unwrap();
+        views.push(json!({"buffer":0,"byteOffset":88,"byteLength":12,"byteStride":4}));
+        views.push(json!({"buffer":0,"byteOffset":start,"byteLength":bytes}));
+        doc["accessors"].as_array_mut().unwrap().push(json!({
+            "bufferView":2,"componentType":5121,"normalized":true,"type":"VEC2","count":3
+        }));
+        doc["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"] = json!(4);
+        doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index":0});
+        doc["images"] = json!([{"bufferView":3,"mimeType":"image/png"}]);
+        doc["textures"] = json!([{"source":0,"sampler":0}]);
+        doc["samplers"] = json!([{"wrapS":33648,"wrapT":33071,"minFilter":9987}]);
+        (doc, bin)
+    }
+
+    #[test]
+    fn normalized_uvs_follow_mirrored_winding_and_share_image_storage() {
+        let (mut doc, mut bin) = painted();
+        let alias = doc["images"][0].clone();
+        doc["images"].as_array_mut().unwrap().push(alias);
+        doc["textures"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"source":1}));
+        doc["materials"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"pbrMetallicRoughness":{"baseColorTexture":{"index":1}}}));
+        let mut second = doc["meshes"][0].clone();
+        second["primitives"][0]["material"] = json!(1);
+        doc["meshes"][1] = second;
+        for kind in [5121, 5123] {
+            doc["accessors"][4]["componentType"] = json!(kind);
+            if kind == 5123 {
+                bin[92..100].copy_from_slice(&[255, 255, 0, 0, 0, 0, 255, 255]);
+            }
+            let m = parse(&encoded(&doc, &bin)).unwrap();
+            assert_eq!(
+                m.faces[0].corners.map(|v| v.uv),
+                [Vec2::ZERO, Vec2::Y, Vec2::X]
+            );
+            assert_eq!(
+                m.faces[1].corners.map(|v| v.uv),
+                [Vec2::ZERO, Vec2::X, Vec2::Y]
+            );
+            assert_eq!(m.texture_bytes(), 3);
+            assert_eq!(
+                m.materials[0].texture.unwrap().image,
+                m.materials[1].texture.unwrap().image
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_texture_slots_views_and_images_are_errors() {
+        let (doc, bin) = painted();
+        for (path, value, detail) in [
+            (
+                "/images/0",
+                json!({"uri":"bad.png","mimeType":"image/png"}),
+                "embed",
+            ),
+            ("/images/0/mimeType", json!("image/jpeg"), "embed"),
+            ("/images/0/bufferView", json!(90), "bufferView"),
+            ("/bufferViews/3/byteLength", json!(usize::MAX), "range"),
+            ("/bufferViews/3/byteOffset", json!(usize::MAX), "range"),
+            ("/bufferViews/3/byteLength", json!(42), "PNG"),
+            ("/textures/0/source", json!(3), "source"),
+            ("/textures/0/sampler", json!(7), "sampler"),
+            ("/samplers/0/wrapS", json!(7), "wrap"),
+            ("/samplers/0/minFilter", json!(7), "minFilter"),
+            (
+                "/materials/0/pbrMetallicRoughness/baseColorTexture",
+                json!({"index":3}),
+                "texture 3",
+            ),
+            (
+                "/materials/0/pbrMetallicRoughness/baseColorTexture",
+                json!({"index":0,"texCoord":1}),
+                "TEXCOORD_0",
+            ),
+            (
+                "/meshes/0/primitives/0/attributes",
+                json!({"POSITION":0}),
+                "TEXCOORD_0",
+            ),
+            ("/accessors/4/count", json!(2), "counts"),
+            ("/accessors/4/normalized", json!(false), "TEXCOORD_0"),
+        ] {
+            let mut d = doc.clone();
+            *d.pointer_mut(path).unwrap() = value;
+            let err = parse(&encoded(&d, &bin)).err().unwrap();
+            assert!(err.contains(detail), "{path}: {err}");
+        }
+        for key in [
+            "emissiveTexture",
+            "normalTexture",
+            "occlusionTexture",
+            "metallicRoughnessTexture",
+        ] {
+            let mut d = doc.clone();
+            let mat = &mut d["materials"][0];
+            let target = if key == "metallicRoughnessTexture" {
+                &mut mat["pbrMetallicRoughness"]
+            } else {
+                mat
+            };
+            target[key] = json!({"index":0});
+            assert!(parse(&encoded(&d, &bin)).err().unwrap().contains(key));
+        }
+        assert!(
+            super::parse(&encoded(&doc, &bin), 2)
+                .err()
+                .unwrap()
+                .contains("128 MiB")
+        );
+        let mut bad = bin.clone();
+        bad[100] = 0;
+        assert!(
+            parse(&encoded(&doc, &bad))
+                .err()
+                .unwrap()
+                .contains("signature")
+        );
     }
 }

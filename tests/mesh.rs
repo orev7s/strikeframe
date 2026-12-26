@@ -198,3 +198,28 @@ fn public_glb_demo_and_shutter_samples_are_seekable() {
         assert!(a.as_chunks::<4>().0.iter().any(|p| p[3] > 0));
     }
 }
+
+#[test]
+fn painted_fan_keeps_both_sides_and_stage_at_rest() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mesh");
+    let report = asset_info(&dir.join("tidefan.glb")).unwrap();
+    assert_eq!(report["textures"]["images"], 1);
+    assert_eq!(report["textures"]["triangles"], 80);
+    let doc = Document::parse(&fs::read_to_string(dir.join("tidefan.fx")).unwrap()).unwrap();
+    let scene = Scene::compile(&doc, &dir).unwrap();
+    let mut engine = Engine::new();
+    for reverse in [false, true] {
+        let v = View {
+            reverse,
+            size: (240, 160),
+            samples: 3,
+            ..View::new(&scene)
+        };
+        let blank = engine.neutral(v).unwrap().to_vec();
+        let peak = engine.frame(&scene, scene.marks["hit"], v).unwrap();
+        assert_eq!(engine.frame(&scene, 0., v).unwrap(), blank);
+        assert_eq!(engine.frame(&scene, scene.duration, v).unwrap(), blank);
+        assert_eq!(engine.frame(&scene, scene.marks["hit"], v).unwrap(), peak);
+        assert_ne!(blank, peak);
+    }
+}

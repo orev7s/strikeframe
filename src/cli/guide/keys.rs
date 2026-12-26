@@ -379,7 +379,7 @@ fn visual_key(kind: &str, key: &str) -> Result<String> {
             "xmin,ymin,xmax,ymax in -1..1, min < max. Default -1,-1,1,1. Clips without rescaling."
         }
         "path" if kind == "mesh" => {
-            "Required scene-relative static GLB or geometry OBJ. Check with fx asset-info PATH."
+            "Required scene-relative static GLB or geometry OBJ, 32 MiB. GLB supports opaque base color PNGs embedded on TEXCOORD_0, up to 4096 per axis and 16777216 pixels total. Nearest or linear filtering, no mipmaps. Check with fx asset-info PATH. Try examples/mesh/tidefan.glb."
         }
         "path" => "Required scene-relative still PNG. Up to 8192 px/axis and 16777216 pixels.",
         "dissolve" => "0 intact (default) to 1 dissolved. Accepts curves.",
