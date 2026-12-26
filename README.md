@@ -1,5 +1,8 @@
 # Strikeframe
 
+> [!WARNING]
+> **Strikeframe is unfinished and experimental.** Only Linux is supported right now.
+
 **Design game effects and their sound in one text file.** Shift the hit by three frames and the blade, sparks and impact move together. Run `fx` locally from a shell or a coding agent.
 
 [![A gold arc catches a spinning moon on the Strikeframe stage](showcase/reel.png)](showcase/reel.mp4)
