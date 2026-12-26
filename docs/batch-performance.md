@@ -60,6 +60,22 @@ fx batch run cards.batch --jobs 12 -o cards
 
 Three measured runs per build alternated order after a warmup on the shared eight-CPU host with local F2FS storage. Each used a fresh directory. Rates divide 1,698 tiles by median wall time including WAVs, review sheets, the board and [recovery checkpoints](passes.md#storage-and-recovery-boundaries). All 49 product and review files and 3,408 spool files matched the older build byte for byte. Spools added 10.34 MiB in file lengths and occupied 20.90 MiB of disk blocks in both builds. Sync latency and machine load affect these times. Direct `fx atlas` avoids checkpoint and review costs for a single export.
 
+## Textured meshes and studio lighting
+
+A later release comparison (`133c3d42aced` → `bef8d6985902`) tested 12 poses and color temperatures of a six-light rig using [Sunwing](../examples/mesh/sunwing.glb). Each shot produced one 384×256 frame. The scheduler now reads bounded metadata from a single saved GLB, including instanced triangle counts and embedded PNG dimensions. It budgets for mesh coverage, material and edge samples, and shadow geometry. Large, uncertain, multi-asset or cached workloads retain conservative allowances. The 1 GiB estimate can reduce the requested concurrency and always admits at least one job.
+
+The estimated cost fell from 122.1 to 75.4 MiB per shot. With `--jobs 12`, all three rigs went from **8 to 12 overlapping shots**. The default stayed at four. The table shows median process wall times in milliseconds and the largest process RSS at the 12-worker cap.
+
+| Shadows | Default ms, before → after | 12 cap ms, before → after | Peak MiB, before → after |
+|---|---:|---:|---:|
+| Off | 398 → 381 | 342 → 292 | 49.1 → 66.1 |
+| One hard key | 382 → 431 | 337 → 376 | 49.6 → 66.6 |
+| One soft key | 460 → 437 | 453 → 368 | 49.9 → 66.0 |
+
+Four paired runs alternated build order after warmup on the shared eight-CPU Linux host. Wall times varied widely. Checking 12 GLB shots added 3–6 ms of median CPU time. The ordinary example proof stayed at 12 workers and took 367 → 424 ms (465 → 462 ms at the default). All proof frames and boards matched byte for byte.
+
+In three further pairs, twelve fire proofs (1,124 → 1,094 ms) and the small atlas exports above (4,391 → 3,819 ms) both retained 12 workers. Eight 1800×1200 two-sample strike frames stayed at four workers (1,181 → 1,361 ms). Four 1920×1080 GLB frames with four shadow casters went from three workers to two (1,724 → 1,807 ms), reducing peak RSS from 435 to 308 MiB. All outputs matched across builds.
+
 ## Finish two choices
 
 Run each command separately and review each board before approval. The ink sun and its highlight start two frames later at 60 fps. The frost impact gains 4.5 dB before limiting.
