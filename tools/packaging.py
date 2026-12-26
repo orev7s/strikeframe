@@ -18,7 +18,7 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"aarch64-unknown-linux-musl": 183, "x86_64-unknown-linux-musl": 62}
-# Name media explicitly so rendering another preview never adds it to the release.
+# Name media and trial records explicitly. Never glob artist or observer directories.
 COMMON = """
     LICENSE README.md skills/strikeframe/SKILL.md docs/**/*.md
     tools/benchmark.py tools/benchmark_batch.py tools/fixtures/corona.fx
@@ -27,7 +27,7 @@ COMMON = """
     examples/ink.fx examples/rail.fx examples/seal.fx examples/storm.fx examples/strike.fx
     examples/foley.batch examples/studio.batch examples/strike.plan
     examples/*/**/*.fx examples/*/**/*.glb
-    showcase/README.md showcase/reel.mp4 showcase/reel.png
+    showcase/README.md showcase/reel.mp4 showcase/reel.png showcase/duel.mp4
     showcase/airlock.png showcase/airlock.wav showcase/ascension.mp4 showcase/ascension.png
     showcase/batch.png showcase/blender.png showcase/bloom.png showcase/eclipse.mp4
     showcase/eclipse.png showcase/foley.png showcase/foley.wav showcase/frost.mp4
@@ -43,6 +43,35 @@ COMMON = """
     showcase/interop/azimuth.glb showcase/interop/geometry.png showcase/interop/interop.mp4
     showcase/interop/lock.fx showcase/interop/vane.glb
     showcase/prism/README.md showcase/prism/prism.fx.in
+
+    benchmarks/duel/README.md benchmarks/duel/REPEAT.md benchmarks/duel/SHA256SUMS
+    benchmarks/duel/brief.md benchmarks/duel/methods.md benchmarks/duel/operator.md
+    benchmarks/duel/jewel.glb benchmarks/duel/plate.png benchmarks/duel/poses.png
+    benchmarks/duel/fx/shot.fx benchmarks/duel/blender/shot.py
+    benchmarks/duel/audit.py benchmarks/duel/compare.py benchmarks/duel/fixtures.py
+    benchmarks/duel/record.py benchmarks/duel/replay.py benchmarks/duel/test_duel.py
+    benchmarks/duel/verify.py
+
+    benchmarks/duel/results/fx/audit.json benchmarks/duel/results/fx/events.jsonl
+    benchmarks/duel/results/blender/audit.json benchmarks/duel/results/blender/events.jsonl
+    benchmarks/duel/results/interrupted/attempts.jsonl
+    benchmarks/duel/results/interrupted/environment.json
+    benchmarks/duel/results/memory.csv benchmarks/duel/results/detail.png
+    benchmarks/duel/results/attempts.jsonl benchmarks/duel/results/environment.json
+    benchmarks/duel/results/timing.json
+    benchmarks/duel/results/comparison/frames.csv
+    benchmarks/duel/results/comparison/summary.json
+    benchmarks/duel/results/comparison/pair-16.png
+    benchmarks/duel/results/comparison/pair-23.png
+    benchmarks/duel/results/comparison/motion.png
+
+    benchmarks/duel/repeat/attempts.jsonl benchmarks/duel/repeat/environment.json
+    benchmarks/duel/repeat/timing.json
+    benchmarks/duel/repeat/comparison/frames.csv
+    benchmarks/duel/repeat/comparison/summary.json
+    benchmarks/duel/repeat/comparison/pair-16.png
+    benchmarks/duel/repeat/comparison/pair-23.png
+    benchmarks/duel/repeat/comparison/motion.png
 """
 EXTRA_INPUTS = """
     examples/**/*.fx.in examples/**/*.plan examples/**/*.batch
