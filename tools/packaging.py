@@ -27,7 +27,7 @@ COMMON = """
     showcase/prism/README.md showcase/prism/prism.fx.in
 """
 OPTIONAL = """
-    tools/reel.py tools/benchmark_batch.py showcase/README.md
+    tools/reel.py tools/blender_composite.py tools/benchmark_batch.py showcase/README.md
     showcase/game-kit/README.md showcase/game-kit/*.fx showcase/game-kit/atlas.png
     showcase/game-kit/manifest.json showcase/game-kit/mix.wav
 """
