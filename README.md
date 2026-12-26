@@ -4,7 +4,7 @@
 
 [![A gold arc catches a spinning moon on the Strikeframe stage](showcase/reel.png)](showcase/reel.mp4)
 
-[**Reel with sound · 11.2 s**](showcase/reel.mp4) · [Moonfall](showcase/README.md#change-the-parry) · [12 shots](#one-board-12-shots) · [Agents](#agent-workflow) · [Game kit](showcase/game-kit/README.md)
+[**Reel with sound**](showcase/reel.mp4) · [**fx vs Blender**](#strikeframe-vs-blender) · [Moonfall](showcase/README.md#change-the-parry) · [12 shots](#one-board-12-shots) · [Agents](#agent-workflow) · [Game kit](showcase/game-kit/README.md)
 
 ## First shot
 
@@ -26,6 +26,38 @@ fx inspect shot.fx -o review
 ```
 
 Open [the contact frame](showcase/strike.png) or your own `hit.png`. Follow the windup and recovery in `review/sheet.png`, then play `review/mix.wav`. The flash and impact land at 500 ms, frame 30 at 60 fps.
+
+## Strikeframe vs Blender
+
+**Blender’s agent finished sooner with fewer recorded tokens. Strikeframe rendered faster.** Two independent agents using the same model and effort built Lantern without presets. They shared the [brief](benchmarks/duel/brief.md), camera, backdrop and jewel.
+
+[![Lantern at frame 23. Strikeframe on the left and Blender on the right. A faceted jewel rises through a turquoise seal between ten gold splinters.](benchmarks/duel/results/comparison/pair-23.png)](showcase/duel.mp4)
+
+[**Play both · 2 s · silent**](showcase/duel.mp4) · [Lossless](benchmarks/duel/results/comparison/motion.png) · [Strikeframe scene](benchmarks/duel/fx/shot.fx) · [Blender script](benchmarks/duel/blender/shot.py)
+
+Both hit on [frame 16](benchmarks/duel/results/comparison/pair-16.png) and return exactly to the backdrop. At frame 23 above, Strikeframe (left) keeps a gold facet and broader glow. Blender (right) has cooler facets and curved sparks. [Active mask overlap](benchmarks/duel/README.md#image-metrics) falls from 72% at impact to 38% here, counting pixels that changed by at least 12 levels in any RGB channel.
+
+| Lantern | fx | Blender |
+| --- | ---: | ---: |
+| [First proof (s)](benchmarks/duel/README.md#authoring) | 115.952 | 159.407 |
+| Splinters (s) | 204.003 | 159.407 |
+| Submitted (s) | 493.041 | 421.353 |
+| Calls / proofs | 41 / 8 | 21 / 5 |
+| Text tokens | 26,787 | 15,125 |
+| File tokens | 3,538 | 5,043 |
+| [Usability](benchmarks/duel/README.md#the-artists-own-ratings) | 9/10 | 8/10 |
+| [Render (s)](benchmarks/duel/results/timing.json) | 2.109 | 41.309 |
+| [Repeat (s)](benchmarks/duel/repeat/timing.json) | 2.205 | 40.979 |
+
+**Authoring** includes reading the brief, edits, rendering, waiting and the agents’ own ratings. Strikeframe’s first visible proof sampled nine frames. The ten splinters appeared on its second sheet. Blender had them on its first four-frame sheet.
+
+**Visible tokens** count [recorded inputs and replies](benchmarks/duel/README.md#visible-text) with `o200k_base`. Inputs differed by just 57 tokens. Two source reads and extra proof output explain most of Strikeframe’s excess despite its shorter final file. Images, reasoning and system overhead are excluded. Billing is unknown.
+
+**Render times** cover startup through exit for 48 PNGs at 720×480. Strikeframe 0.1.0 and Blender 5.2.3 LTS (Cycles CPU) used the same four logical CPUs on shared ARM64 Linux. Each median covers four fresh processes after warmup. Sampling differed.
+
+After a batch memory fix, we [repeated only the renders](benchmarks/duel/REPEAT.md). Blender took **18.59×** as long for this export. Each tool matched its original RGB on all 48 frames. Neither export used batch.
+
+[Settings and raw results](benchmarks/duel/README.md#render-cost) · [Protocol](benchmarks/duel/methods.md) · [Verify or rerun](benchmarks/duel/README.md#verify-or-repeat)
 
 ## One board, 12 shots
 
@@ -64,13 +96,15 @@ Check the combined timing in `both/sheet.png` and `both/mix.wav`. Keep the whole
 
 **Sound alone.** [Listen to twelve original effects](showcase/foley.wav) in [board order](showcase/foley.png), from a glass switch to a power failure. [Audition and remix](docs/audition.md) just the sounds you pick.
 
-With `--jobs 12`, the board took a median **333 ms** on a shared Linux host with eight logical ARM64 CPUs. The [benchmark](docs/batch-performance.md) measured four warm runs of 12 single-sample 384×256 stills. Memory can limit concurrency below the requested cap.
+In an [earlier benchmark](docs/batch-performance.md) with `--jobs 12`, the board took a median **333 ms** over four warm runs on shared Linux with eight logical ARM64 CPUs. Each run made 12 single-sample 384×256 stills. Memory can limit concurrency below the requested cap.
 
 ## Agent workflow
 
 Point a coding agent at `fx help` or the [optional skill](skills/strikeframe/SKILL.md). Try **“Lower the impact by five semitones. Prove every frame stayed the same.”**
 
 Use `fx check shot.fx --ids --audio` for names, marks and mix warnings. Read values and limits together with `fx check shot.fx --show blade.width,knock.gain_db`. For repeated edits, keep [one session](docs/session.md) open. Read one JSON reply per command, including errors.
+
+**Keep replies short.** Browse `fx spec groups`. Ask for just the option names with `fx spec -k mesh.motion,sparks.motion,sfx.eq`. In a [separate measurement](docs/discovery.md#measure-a-narrower-question) this took 62 visible tokens including the reply, versus 688 for three full topics. Review several frames in one call with `fx sheet shot.fx -a 24f,hit,36f -o beats.png`.
 
 ```sh
 fx session shot.fx <<'FX'
@@ -141,7 +175,9 @@ Try `fx new ink -o ink.fx`. Use `fx list` for all presets, visual layers and sou
 <a href="examples/mesh/tidefan.fx"><img src="showcase/tidefan.png" width="49%" alt="A red sun painted across the folds of a fan"></a>
 
 - **3D** · [Sunwing](examples/mesh/sunwing.fx) plays a [rigid Blender clip](examples/mesh/sunwing.glb). [Tide Fan](examples/mesh/tidefan.fx) turns a [painted model](examples/mesh/tidefan.glb). Keep each model beside its scene. [Mesh support](docs/meshes.md) includes GLB and geometry-only OBJ. Skins and shape keys are unsupported.
-- **Footage** · [Import a movie, PNG or WAV](docs/import.md) as an editable scene. Place effects over a [moving plate](docs/plates.md). Use [OpenEXR layers](docs/layers.md) for linear color and separate bloom. Only the [optional compositor helper](docs/blender.md) needs Blender.
+- **Lighting** · [Watch Sunwing](showcase/lighting.mp4) catch a gold spot and blue area light as its shadow crosses the floor. [Aim a lamp](docs/lighting.md) or ask `fx spec light.aim,light.shadows`. Point, spot, area and sun lights cast shadows when enabled. A plain `light` gives a fading flash.
+- **Footage** · [Import a movie, PNG or WAV](docs/import.md) as an editable scene. Place effects over a [moving plate](docs/plates.md). Use [OpenEXR layers](docs/layers.md) for linear color and separate bloom.
+- **Blender** · The optional [light rig exporter](docs/blender-lights.md) and [compositor helper](docs/blender.md) run in Blender 4.3.2 or 5.2.3 LTS. Rerunning Blender’s side of Lantern requires 5.2.3. Strikeframe runs on its own.
 
 To recreate the poster from the project root, render [Moonfall](examples/moonfall/moonfall.fx) with its [model](examples/moonfall/moon.glb) three frames after [contact](showcase/moonfall.mp4).
 

@@ -8,13 +8,14 @@ Confirm `fx help` says Strikeframe. Use the explicit binary path on a name colli
 ## Find the smallest useful edit
 
 - Start with the supplied scene or `fx list` and `fx new strike -o shot.fx`. Get IDs, marks and mix warnings with `fx check shot.fx --ids --audio`. Read values and limits together with `fx check shot.fx --show blade.width,knock.gain_db`. A null value uses the default.
-- For a new design, start with `fx spec`. Group only needed topics, e.g. `fx spec scene,point,curves,let` or `fx spec bolt.sweep,sfx.pitch`. A failed group can return valid answers under `partial` on stderr.
-- `fx project target actor --size 900x600` gives stage pixels before plate placement. Match the actual size and view. Use `fx spec field,math,mesh` for custom shapes or geometry and `fx asset-info model.glb` for an existing model.
+- Use `fx spec` for syntax and `fx spec groups` for the index. Request just names with `fx spec -k mesh.motion,sparks.motion,sfx.eq`, then details with `fx spec mesh.rate,sfx.mid_hz`. On failure, read `partial` on stderr and retry only missing topics.
+- Match the view and size in `fx project target actor --size 900x600` for pixels before plate placement. Inspect models with `fx asset-info model.glb`. Use `fx spec field,math,mesh` for custom shapes.
+- A plain `light` is a flash. Use `type=spot shadow=1` to light a surface and cast a shadow. Check `fx spec light.aim,light.shadows` for aiming and softness controls.
 - Tie picture and sound to a mark. The blade arrives at start + duration × sweep. A 400 ms slash at the default .42 sweep starts at `hit-168ms`. After moving a mark, run `fx check shot.fx --audio` on the revision. Extend `scene.dur` for trimmed tails.
 
 ## Choose the workflow
 
-- Preview with `-s` before saving. On Strike, try `fx compare shot.fx -s blade.width=.7 -a hit-3f,hit,hit+3f -o wider`. Save with `fx patch shot.fx blade.width=.7 -o wide.fx`. For exact RGBA and PCM checks, use `fx compare shot.fx wide.fx --all-frames` with matching timing and delivery settings.
+- Group times in one `sheet`, `inspect` or `compare` call. Preview with `fx compare shot.fx -s blade.width=.7 -a hit-3f,hit,hit+3f -o wider`. Save with `fx patch shot.fx blade.width=.7 -o wide.fx`. For exact RGBA and PCM checks, use `fx compare shot.fx wide.fx --all-frames` with matching timing and delivery settings.
 - For rapid trials, keep `fx session shot.fx` open. Send one command per line without the scene path. Read each JSON reply, including errors. Use `write -o take.fx` before EOF. Add `--journal edits` at startup to keep history, then reopen with `fx session --resume edits`.
 - For restartable exports, see `fx help run`. For independent designs, start with `fx batch example` or `fx batch example --audio`. Use `fx help batch` to run one board and narrow with `--only`. At manual gates, show the preview and wait for approval. Resume with `fx resume DIR` or `fx batch resume DIR` as appropriate.
 - Inspect one batch shot via `fx status studio/shots/strike`. Use `fx batch audition studio -o listen` only when every selected shot has a mix. Use `fx help assemble` to combine picks on one timeline or package a scene with its assets.
