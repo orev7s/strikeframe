@@ -57,13 +57,17 @@ impl Export {
     // original edit keys to Camera::view for conflict checks and atlas sizing.
     pub(crate) fn parse(args: &[String], s: &Scene, edits: &[String]) -> Result<Self> {
         match super::parse_work(args)? {
-            Work::Render { visual, file, silent } => {
-                Self::movie(s, visual.camera.view(s, false, edits)?, &file.out, silent)
-            }
+            Work::Render {
+                visual,
+                file,
+                silent,
+            } => Self::movie(s, visual.camera.view(s, false, edits)?, &file.out, silent),
             Work::Sequence(b) => Self::sprites(s, &b, None, edits),
-            Work::Atlas { bundle, columns, padding } => {
-                Self::sprites(s, &bundle, Some((columns, padding)), edits)
-            }
+            Work::Atlas {
+                bundle,
+                columns,
+                padding,
+            } => Self::sprites(s, &bundle, Some((columns, padding)), edits),
             _ => Err("expected render, sequence or atlas".into()),
         }
     }
@@ -82,34 +86,52 @@ impl Export {
             return Err("GIF supports up to 100 fps".into());
         }
         let silent = silent || matches!(ext.as_str(), "apng" | "gif") || s.sounds.is_empty();
-        Ok(Self { view, out:path.into(), target:Target::Movie { silent } })
+        Ok(Self {
+            view,
+            out: path.into(),
+            target: Target::Movie { silent },
+        })
     }
 
-    fn sprites(s: &Scene, b: &Bundle, grid: Option<(Option<u32>, u32)>, edits: &[String]) -> Result<Self> {
+    fn sprites(
+        s: &Scene,
+        b: &Bundle,
+        grid: Option<(Option<u32>, u32)>,
+        edits: &[String],
+    ) -> Result<Self> {
         let view = b.visual.camera.view(s, grid.is_some(), edits)?;
         let atlas = grid
             .map(|(cols, pad)| Atlas::layout(view.size, s.frame_count(), cols, pad))
             .transpose()?;
-        Ok(Self { view, out:b.out.clone(), target:Target::Sprites { atlas, wav:b.wav } })
+        Ok(Self {
+            view,
+            out: b.out.clone(),
+            target: Target::Sprites { atlas, wav: b.wav },
+        })
     }
 
     pub(crate) fn write(self, frames: &mut impl Frames, s: &Scene) -> Result<Option<Value>> {
         match self.target {
             Target::Movie { silent } => write_movie(frames, s, self.view, &self.out, silent),
-            Target::Sprites { atlas, wav } => sprites::write(frames, s, self.view, &self.out, atlas, wav),
+            Target::Sprites { atlas, wav } => {
+                sprites::write(frames, s, self.view, &self.out, atlas, wav)
+            }
         }
     }
 
     fn direct(self, engine: &mut Engine, s: &Scene) -> Result<Value> {
         let mut checked;
-        let s = if self.view.bg == Backdrop::Plate && let Some(plate) = &s.plate {
+        let s = if self.view.bg == Backdrop::Plate
+            && let Some(plate) = &s.plate
+        {
             checked = s.clone();
             checked.plate = Some(plate.checked(&s.base)?);
             &checked
         } else {
             s
         };
-        self.write(engine, s)?.ok_or_else(|| "export stopped".into())
+        self.write(engine, s)?
+            .ok_or_else(|| "export stopped".into())
     }
 }
 
@@ -146,7 +168,12 @@ fn mix_levels(out: &mut Value, r: &sound::MixReport) {
             out[name] = json!(n);
         }
     }
-    let short: Vec<_> = r.cues.iter().filter(|c| c.truncated).map(|c| &c.id).collect();
+    let short: Vec<_> = r
+        .cues
+        .iter()
+        .filter(|c| c.truncated)
+        .map(|c| &c.id)
+        .collect();
     if !short.is_empty() {
         out["truncated"] = json!(short);
     }

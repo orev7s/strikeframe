@@ -19,4 +19,4 @@ Use `Camera::new(width, height, reverse)` to select the view. Call `render(block
 - `right()`, `up()`, and `forward()` return world-space unit vectors. `pixels_per_unit(depth)` gives the scale of a camera-facing billboard.
 - Each public buffer uses index `row * width + column`. Copy `rgb` as a linear RGB base layer. `world`, `normal`, `depth`, and `object` describe the center ray. Surface IDs are 0 for the floor, 1 for the white actor, and 2 for the gray target. Silhouette coverage is filtered in color only.
 
-From the repository root, run `cargo run --release --manifest-path crates/stage/Cargo.toml --example capture` to save PNGs under `.work/stage` and print CPU timings.
+From the repository root, run `cargo run --release --locked -p strike-stage --example capture` to save PNGs under `out/stage` and print CPU timings.

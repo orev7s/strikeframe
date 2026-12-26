@@ -54,9 +54,12 @@ fn entries(s: &Scene) -> BTreeMap<&str, Value> {
         rows.insert(name.as_str(), json!({"at":at,"kind":"mark"}));
     }
     if let Some(p) = &s.plate {
-        rows.insert(&p.id, json!({"kind":"plate","path":p.path,"frames":p.frames,
+        rows.insert(
+            &p.id,
+            json!({"kind":"plate","path":p.path,"frames":p.frames,
             "first":p.first,"fps":p.fps,"x":format!("{:?}",p.x),
-            "y":format!("{:?}",p.y),"scale":format!("{:?}",p.scale)}));
+            "y":format!("{:?}",p.y),"scale":format!("{:?}",p.scale)}),
+        );
     }
     for l in &s.layers {
         rows.insert(&l.id, layer(l));

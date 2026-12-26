@@ -448,6 +448,7 @@ version = "0.1.0"
 dependencies = [
  "hound",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -455,6 +456,7 @@ name = "strike-stage"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "png",
  "rayon",
 ]
 

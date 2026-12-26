@@ -6,8 +6,8 @@ mod values;
 
 use glam::Vec3;
 pub use layer::{Blend, COMMON, Kind, Layer, Plane, VISUALS};
-pub use plate::{MAX_PLATE_BYTES, MAX_PLATE_FRAMES, Plate};
 pub(crate) use plate::MAX_PNG_BYTES;
+pub use plate::{MAX_PLATE_BYTES, MAX_PLATE_FRAMES, Plate};
 use serde_json::{Value, json};
 pub use source::{Document, Row, split};
 use std::{
@@ -119,15 +119,18 @@ impl Scene {
             .parse::<u64>()
             .map_err(|_| "seed must be a nonnegative integer")?;
         let mut plates = rows.iter().filter(|r| r.kind == "plate");
-        let plate = plates.next().map(|r|
-            Plate::parse(r, fps).map_err(|e| format!("line {} ({}): {e}", r.line, r.id))
-        ).transpose()?;
+        let plate = plates
+            .next()
+            .map(|r| Plate::parse(r, fps).map_err(|e| format!("line {} ({}): {e}", r.line, r.id)))
+            .transpose()?;
         if let Some(row) = plates.next() {
             return Err(format!("line {}: use only one plate per scene", row.line));
         }
         let bg = Backdrop::parse(head.arg("bg", if plate.is_some() { "plate" } else { "stage" }))?;
         if plate.is_some() && bg != Backdrop::Plate {
-            return Err("remove scene bg= when using a plate. Use --transparent for raw effects".into());
+            return Err(
+                "remove scene bg= when using a plate. Use --transparent for raw effects".into(),
+            );
         }
         if bg == Backdrop::Plate && plate.is_none() {
             return Err("bg=plate requires a plate row, e.g. plate back path=shot.png".into());
@@ -283,7 +286,8 @@ impl Scene {
             "warnings":self.warnings,
         });
         if let Some(p) = &self.plate {
-            result["plate"] = json!({"id":p.id,"path":p.path,"frames":p.frames,"first":p.first,"fps":p.fps});
+            result["plate"] =
+                json!({"id":p.id,"path":p.path,"frames":p.frames,"first":p.first,"fps":p.fps});
         }
         result
     }

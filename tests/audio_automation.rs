@@ -173,9 +173,11 @@ fn job_snapshot_stems_inspect_and_movie_share_one_automated_mix() {
     let pcm = avi_audio(&read(&format!("{root}/003-render/movie.avi")));
     assert_eq!(pcm.len(), 12000 * 4);
     // The native AVI is 16-bit. The WAV is 24-bit. Allow one 16-bit LSB for rounding.
-    for (pair, triple) in pcm.chunks_exact(2).zip(master[44..].chunks_exact(3)) {
-        let movie = i16::from_le_bytes(pair.try_into().unwrap()) as i32;
-        let wav = i16::from_le_bytes(triple[1..].try_into().unwrap()) as i32;
+    let (pairs, _) = pcm.as_chunks::<2>();
+    let (triples, _) = master[44..].as_chunks::<3>();
+    for (&pair, &[_, lo, hi]) in pairs.iter().zip(triples) {
+        let movie = i16::from_le_bytes(pair) as i32;
+        let wav = i16::from_le_bytes([lo, hi]) as i32;
         assert!((movie - wav).abs() <= 1);
     }
 }

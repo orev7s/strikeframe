@@ -35,9 +35,11 @@ struct SavedPlate {
 
 impl SavedPlate {
     fn folder(&self) -> Result<&str> {
-        if !self.name.strip_prefix("plate").is_some_and(|s| {
-            s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())
-        }) {
+        if !self
+            .name
+            .strip_prefix("plate")
+            .is_some_and(|s| s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit()))
+        {
             return Err("invalid plate snapshot directory name".into());
         }
         Ok(&self.name)
@@ -172,7 +174,10 @@ impl Snapshot {
                 .get(&p.path)
                 .filter(|s| s.sequence == p.frames.is_some())
                 .ok_or_else(|| {
-                    format!("plate '{}' is outside the snapshot. Start a new job", p.path)
+                    format!(
+                        "plate '{}' is outside the snapshot. Start a new job",
+                        p.path
+                    )
                 })?;
             if let Some(i) = p.indices().find(|i| !saved.frames.contains_key(i)) {
                 return Err(format!(
@@ -182,7 +187,11 @@ impl Snapshot {
                 .into());
             }
             let file = if saved.sequence { "" } else { "/00000.png" };
-            edits.push(format!("{}.path=../../assets/{}{file}", p.id, saved.folder()?));
+            edits.push(format!(
+                "{}.path=../../assets/{}{file}",
+                p.id,
+                saved.folder()?
+            ));
         }
         Ok(doc.patch(&edits)?)
     }
@@ -277,7 +286,9 @@ impl Job {
                         frames: BTreeMap::new(),
                     });
                 if saved.sequence != p.frames.is_some() {
-                    return Err(format!("{}: cannot be both a still and a directory", p.path).into());
+                    return Err(
+                        format!("{}: cannot be both a still and a directory", p.path).into(),
+                    );
                 }
                 let folder = assets.join(saved.folder()?);
                 if saved.frames.is_empty() {
@@ -293,7 +304,9 @@ impl Job {
                     count += 1;
                     bytes += data.len() as u64;
                     if count > MAX_PLATE_FRAMES || bytes > MAX_PLATE_BYTES {
-                        return Err("plate snapshot exceeds 4096 PNGs or 4 GiB across all edits".into());
+                        return Err(
+                            "plate snapshot exceeds 4096 PNGs or 4 GiB across all edits".into()
+                        );
                     }
                     let mut copy = File::create_new(folder.join(format!("{i:05}.png")))?;
                     copy.write_all(&data)?;
@@ -361,7 +374,10 @@ impl Job {
         let snapshot: Snapshot = read_json(&root.join("snapshot.json"))?;
         verify(&root.join("plan.txt"), snapshot.plan)?;
         verify(&root.join("input.fx"), snapshot.source)?;
-        let (_, passes) = plan::parse(&text(file(&root.join("plan.txt"))?)?, snapshot.explicit_preview)?;
+        let (_, passes) = plan::parse(
+            &text(file(&root.join("plan.txt"))?)?,
+            snapshot.explicit_preview,
+        )?;
         let source = Document::parse(&text(file(&root.join("input.fx"))?)?)?;
         Scene::compile(&source, root)?;
         Ok(Self {

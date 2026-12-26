@@ -3,7 +3,8 @@
 use strikeframe::scene::{Kind, Result, Scene};
 
 const LIMIT: usize = 64;
-const TOO_MANY: &str = "specify at most 64 review times. Split ranges (0f..63f) or use fx compare --all-frames";
+const TOO_MANY: &str =
+    "specify at most 64 review times. Split ranges (0f..63f) or use fx compare --all-frames";
 
 /// Resolve frame ranges on the first shot's clock. The second shot may be longer.
 pub fn times(scene: &Scene, marks: &[String], duration: f32) -> Result<Vec<f32>> {
@@ -22,7 +23,9 @@ pub fn times(scene: &Scene, marks: &[String], duration: f32) -> Result<Vec<f32>>
         if let Some((a, b)) = mark.split_once("..") {
             let frame = |s: &str| s.strip_suffix('f')?.parse::<u32>().ok();
             let (Some(start), Some(end)) = (frame(a), frame(b)) else {
-                return Err(format!("--at {mark}: use an inclusive frame range like 28f..32f"));
+                return Err(format!(
+                    "--at {mark}: use an inclusive frame range like 28f..32f"
+                ));
             };
             if end < start {
                 return Err(format!("--at {mark}: put the earlier frame first"));

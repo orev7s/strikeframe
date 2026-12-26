@@ -19,7 +19,7 @@ fn srgb(x: f32) -> u8 {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let dir = Path::new(".work/stage");
+    let dir = Path::new("out/stage");
     fs::create_dir_all(dir)?;
     for (name, w, h, reverse, blocky) in [
         ("neutral", 1280, 760, false, false),

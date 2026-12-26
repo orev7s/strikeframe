@@ -1,9 +1,26 @@
-[package]
-name = "strikeframe"
+[workspace]
+members = ["crates/field", "crates/flow", "crates/media", "crates/sound", "crates/stage"]
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
-description = "A headless, deterministic VFX and sound design studio"
 license = "MIT"
+
+[workspace.dependencies]
+glam = "0.30"
+png = "0.18"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[package]
+name = "strikeframe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A headless, deterministic VFX and sound design studio"
 default-run = "fx"
 
 [[bin]]
@@ -11,19 +28,19 @@ name = "fx"
 path = "src/main.rs"
 
 [dependencies]
-strike-field = {path = "crates/field"}
-strike-flow = {path = "crates/flow"}
-strike-sound = {path = "crates/sound"}
-strike-stage = {path = "crates/stage"}
-strike-media = {path = "crates/media"}
+strike-field = { path = "crates/field" }
+strike-flow = { path = "crates/flow" }
+strike-sound = { path = "crates/sound" }
+strike-stage = { path = "crates/stage" }
+strike-media = { path = "crates/media" }
 clap = { version = "4", features = ["derive"] }
-glam = "0.30"
-png = "0.18"
-rayon = "1"
-serde = {version = "1", features = ["derive"] }
-serde_json = "1"
 crc32fast = "1"
-tempfile = "3"
+glam.workspace = true
+png.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
 
 [profile.release]
 opt-level = 3

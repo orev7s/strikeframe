@@ -1,5 +1,4 @@
 use super::super::{
-
     compact,
     output::{self, Staging, at},
 };
@@ -19,7 +18,12 @@ pub(super) struct Atlas {
 }
 
 impl Atlas {
-    pub(super) fn layout((w, h): (u32, u32), n: u32, columns: Option<u32>, pad: u32) -> Result<Self> {
+    pub(super) fn layout(
+        (w, h): (u32, u32),
+        n: u32,
+        columns: Option<u32>,
+        pad: u32,
+    ) -> Result<Self> {
         let (cw, ch) = (w + 2 * pad, h + 2 * pad);
         let (max_cols, max_rows) = (8192 / cw, 8192 / ch);
         let min_cols = n.div_ceil(max_rows);
