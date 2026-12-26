@@ -105,9 +105,11 @@ fn add_glow(dst: &mut [Vec4], w: usize, src: &Level, gain: f32) {
     rows(dst, w, work);
 }
 
-fn bloom(buf: &mut [Vec4], plate: &Plate, strength: f32) {
+// Normally accumulate in place. HDR can send the same filtered light into a
+// zero buffer, preserving faint bloom even beside a much brighter source.
+pub(super) fn bloom(buf: &mut [Vec4], plate: &Plate, strength: f32, source: Option<&[Vec4]>) {
     let (w, h) = (plate.size.0 as usize, plate.size.1 as usize);
-    let mut pyramid = vec![reduce(buf, w, h, Some(&plate.colors))];
+    let mut pyramid = vec![reduce(source.unwrap_or(buf), w, h, Some(&plate.colors))];
     while pyramid.len() < 7 {
         let l = pyramid.last().unwrap();
         if l.w.min(l.h) < 24 {
@@ -189,7 +191,7 @@ fn byte(map: &[u8], v: f32) -> u8 {
 
 pub fn finish(mut buf: Vec<Vec4>, plate: &Plate, strength: f32) -> Vec<u8> {
     if strength > 0. {
-        bloom(&mut buf, plate, strength)
+        bloom(&mut buf, plate, strength, None)
     }
     encode(&buf, plate.bg)
 }

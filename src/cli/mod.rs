@@ -4,6 +4,8 @@ mod check;
 mod export;
 pub(crate) use export::{Export, Frames};
 mod guide;
+mod import;
+mod layers;
 mod output;
 mod session;
 mod shot;
@@ -118,6 +120,8 @@ fn dispatch(command: Command) -> Result<Value> {
         Command::List => Ok(guide::list()),
         Command::Spec { topics } => guide::spec(&topics),
         Command::AssetInfo { path } => strikeframe::render::asset_info(&path),
+        Command::Import(import) => import.run(),
+        Command::Layers(layers) => layers.run(),
         Command::New {
             preset,
             out: Some(out),

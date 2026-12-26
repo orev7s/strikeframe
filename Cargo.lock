@@ -466,7 +466,9 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "crc32fast",
+ "flate2",
  "glam",
+ "hound",
  "png",
  "rayon",
  "serde",

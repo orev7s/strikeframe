@@ -35,7 +35,9 @@ strike-stage = { path = "crates/stage" }
 strike-media = { path = "crates/media" }
 clap = { version = "4", features = ["derive"] }
 crc32fast = "1"
+flate2 = "1"
 glam.workspace = true
+hound = "3.5"
 png.workspace = true
 rayon.workspace = true
 serde.workspace = true

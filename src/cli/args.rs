@@ -35,6 +35,8 @@ fx help COMMAND   options and examples       fx --version
 fx list           presets and kinds          fx spec   scene language
 fx spec slash     effect and example         fx spec slash.width,sfx.pitch
 More commands     sheet  audio  render  sequence  atlas  asset-info  stop
+Local footage     fx import clip.mp4 -o take  →  fx frame take/scene.fx -o proof.png
+Blender HDR       fx layers shot.fx -a hit --transparent -o comp
 
 Use - for stdin, fresh paths and -s ID.KEY=VALUE for temporary edits.
 JSON except help, version, batch example and bare fx new. Errors on stderr (session uses stdout).
@@ -71,6 +73,12 @@ pub(super) enum Command {
         after_help = "Example (POSIX shell)\n  printf '%s\\n' 'v -1 0 0' 'v 1 0 0' 'v 0 2 0' 'f 1 2 3' > shard.obj\n  fx asset-info shard.obj\n  fx spec mesh"
     )]
     AssetInfo { path: PathBuf },
+    /// Turn a local movie, still PNG or WAV into an editable scene and its assets
+    #[command(after_help = super::import::HELP)]
+    Import(super::import::Import),
+    /// Export scene-linear OpenEXR beauty, base and bloom for compositing
+    #[command(after_help = super::layers::HELP)]
+    Layers(super::layers::Layers),
     /// Write an editable preset, or print its source if -o is omitted
     #[command(
         after_help = "Examples\n  fx new strike -o shot.fx\n  fx new | fx check -\n  fx list"

@@ -1,5 +1,7 @@
 //! CPU renderer. The only clock is the supplied timestamp.
 mod canvas;
+mod hdr;
+pub use hdr::{HdrFrame, HdrRenderer};
 mod mesh;
 pub use mesh::asset_info;
 mod particles;
@@ -76,6 +78,18 @@ struct Plate {
 }
 impl Plate {
     fn new(view: View) -> Self {
+        let mut plate = Self::linear(view);
+        let colors = &plate.colors;
+        plate.clean = match view.bg {
+            Backdrop::Plate => Vec::new(),
+            Backdrop::Clear => vec![0; colors.len() * 4],
+            Backdrop::Solid(_) => post::encode(&colors[..1], view.bg).repeat(colors.len()),
+            _ => post::encode(colors, view.bg),
+        };
+        plate
+    }
+
+    fn linear(view: View) -> Self {
         let (w, h) = view.size;
         let cam = Camera::new(w, h, view.reverse);
         let mut stage = view
@@ -96,18 +110,12 @@ impl Plate {
                 (w * h) as usize
             ],
         };
-        let clean = match view.bg {
-            Backdrop::Plate => Vec::new(),
-            Backdrop::Clear => vec![0; colors.len() * 4],
-            Backdrop::Solid(_) => post::encode(&colors[..1], view.bg).repeat(colors.len()),
-            _ => post::encode(&colors, view.bg),
-        };
         Self {
             cam,
             stage,
             reference_ids: Default::default(),
             colors,
-            clean,
+            clean: Vec::new(),
             encoded: None,
             size: view.size,
             bg: view.bg,
@@ -258,23 +266,41 @@ impl Engine {
         }
         self.neutral_at(scene, time, view)?;
         let p = self.plate.as_ref().unwrap();
+        let Some(buf) = self.resources.expose(scene, time, view, p)? else {
+            return Ok(p.clean.clone());
+        };
+        let rgba = post::finish(buf, p, scene.bloom);
+        if view.bg == Backdrop::Plate
+            && let Some(config) = &scene.plate
+        {
+            return Ok(p.composite(config, time / scene.duration, rgba));
+        }
+        Ok(rgba)
+    }
+}
+
+impl Resources {
+    // Scene-linear shutter integration shared by both output paths.
+    // None means the exposure contains only the untouched background.
+    fn expose(
+        &mut self,
+        scene: &Scene,
+        time: f32,
+        view: View,
+        p: &Plate,
+    ) -> Result<Option<Vec<Vec4>>> {
         let samples = if view.shutter == 0. { 1 } else { view.samples };
         let half_spread = 0.5 * view.shutter / scene.fps as f32;
         let reach = half_spread * (1. - 1. / samples as f32);
         if scene.layers.iter().all(|l| {
             !l.visible || l.force == 0. || l.start > time + reach || l.end() <= time - reach
         }) {
-            return Ok(p.clean.clone());
+            return Ok(None);
         }
-        self.resources.meshes.begin_frame();
+        self.meshes.begin_frame();
         let mut sample = |s: u32| {
             let offset = ((s as f32 + 0.5) * 2. / samples as f32 - 1.) * half_spread;
-            draw(
-                scene,
-                p,
-                &mut self.resources,
-                (time + offset).clamp(0., scene.duration),
-            )
+            draw(scene, p, self, (time + offset).clamp(0., scene.duration))
         };
         let mut buf = sample(0)?;
         for s in 1..samples {
@@ -284,13 +310,7 @@ impl Engine {
                 *out += (src - *out) * weight;
             }
         }
-        let rgba = post::finish(buf, p, scene.bloom);
-        if view.bg == Backdrop::Plate
-            && let Some(config) = &scene.plate
-        {
-            return Ok(p.composite(config, time / scene.duration, rgba));
-        }
-        Ok(rgba)
+        Ok(Some(buf))
     }
 }
 
