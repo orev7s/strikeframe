@@ -1,0 +1,306 @@
+use clap::{Args, Parser, Subcommand};
+use std::path::PathBuf;
+
+const GUIDE: &str = r#"{about}
+
+First shot in an empty directory
+  fx new strike -o shot.fx
+  fx frame shot.fx -a hit --size 450x300 -o hit.png
+
+Find IDs, try an edit, then save and review it
+  fx check shot.fx --ids --audio
+  fx check shot.fx --show blade
+  fx frame shot.fx -s hit.at=550ms -a hit+2f -o later.png
+  fx patch shot.fx hit.at=550ms -o later.fx
+  fx inspect later.fx --size 360x240 -o review
+  fx compare later.fx -s knock.gain_db=-8 --all-frames
+Open review/sheet.png and review/mix.wav. See flags and report.json for issues.
+
+Iterate in memory (write before exit)
+  printf '%s\n' 'set blade.width=.6' 'frame -o wide.png' 'quit' | fx session shot.fx
+
+Restartable render (POSIX shell)
+  printf '%s\n' 'input shot.fx' 'pass cut' 'render -o clip.avi' > cut.plan
+  fx run cut.plan -o auto
+  fx run - -o gated --manual < cut.plan
+  fx status gated
+  fx approve gated cut
+Open each preview before approval. After interruption use fx resume DIR.
+
+fx help COMMAND    options and examples         fx --version
+fx list            presets and kinds           fx spec     scene language
+fx spec slash      effect and example          fx spec slash.width,bolt.sweep
+More commands      sheet  audio  render  sequence  atlas  asset-info  stop
+
+Use - for scene stdin, fresh output paths and -s ID.KEY=VALUE for temporary edits.
+JSON on stdout except help, version and bare fx new. Errors on stderr.
+"#;
+
+#[derive(Parser)]
+#[command(name = "fx", version, about = "Strikeframe · headless visual effects and sound design",
+    help_template = GUIDE)]
+pub(super) struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub(super) enum Command {
+    #[command(flatten)]
+    Pass(crate::passes::Command),
+    /// Discover built-in presets, visual effects and sounds
+    #[command(after_help = "Examples\n  fx list\n  fx new strike -o shot.fx\n  fx spec sparks")]
+    List,
+    /// Get the .fx syntax or details about a kind, e.g. slash or sfx
+    #[command(
+        after_help = "Examples\n  fx spec\n  fx spec field,math\n  fx spec slash.width,bolt.sweep\n  fx spec sfx.fire\n\nUse fx list for kinds. Separate topics with commas for one JSON reply."
+    )]
+    Spec {
+        /// A language topic, kind or visual KIND.KEY
+        kind: Option<String>,
+    },
+    /// Validate a local GLB or OBJ and report bounds, parts and triangle counts
+    #[command(after_help = "For your local model, use fx asset-info PATH.glb or PATH.obj. See fx spec mesh.")]
+    AssetInfo { path: PathBuf },
+    /// Write an editable preset, or print its source if -o is omitted
+    #[command(
+        after_help = "Examples\n  fx new strike -o shot.fx\n  fx new | fx check -\n  fx list"
+    )]
+    New {
+        /// Use fx list to see all embedded sources
+        #[arg(default_value = "strike")]
+        preset: String,
+        /// Scene file. Omit to pipe the source to another command
+        #[arg(short, long, value_name = "FILE")]
+        out: Option<PathBuf>,
+        /// Replace an existing file
+        #[arg(long, requires = "out")]
+        force: bool,
+    },
+    /// Validate edits together and atomically write the result
+    #[command(
+        after_help = "Examples with the strike preset\n  fx patch shot.fx blade.width=.55 hit.at=540ms -o next.fx\n  fx patch next.fx blade.width=~ --in-place\n\nFind names with fx check shot.fx --ids. Use ID.kind=NAME to switch kinds.\nEdits are atomic. Keep relative asset paths valid from the saved file."
+    )]
+    Patch {
+        #[command(flatten)]
+        input: Input,
+        /// Use id.key=~ to restore a default
+        #[arg(value_name = "ID.KEY=VALUE")]
+        edits: Vec<String>,
+        #[command(flatten)]
+        write: Write,
+    },
+    #[command(flatten)]
+    Work(Work),
+    /// Keep a scene and renderer warm. Feed one command per line on stdin
+    #[command(
+        after_help = "Example with the strike preset (POSIX shell)\n  printf '%s\\n' 'show blade' 'checkpoint v1' 'set blade.width=.5' 'frame -o test.png' 'undo' 'rollback v1' 'write -o copy.fx' 'quit' | fx session shot.fx\n\nOmit the input file in commands. Type help for details. Each reply is one\nJSON line on stdout, including errors. EOF discards unsaved edits. For\nrestartable jobs use fx help run."
+    )]
+    Session {
+        /// Source scene. Stdin is reserved for commands
+        file: PathBuf,
+    },
+}
+
+#[derive(Args)]
+pub(super) struct Write {
+    /// Save as a separate scene
+    #[arg(short, long, value_name = "FILE", required_unless_present = "in_place")]
+    pub out: Option<PathBuf>,
+    /// Replace the input scene after successful validation
+    #[arg(long, conflicts_with = "out")]
+    pub in_place: bool,
+    /// Replace an existing -o destination
+    #[arg(long, requires = "out")]
+    pub force: bool,
+}
+
+#[derive(Args)]
+pub(super) struct Input {
+    /// Scene path, or - for stdin
+    pub file: PathBuf,
+    /// Apply a repeatable edit. Only patch saves it
+    #[arg(short, long, value_name = "ID.KEY=VALUE")]
+    pub set: Vec<String>,
+}
+
+#[derive(Args)]
+pub(super) struct FileOutput {
+    /// Destination file
+    #[arg(short, long, value_name = "OUTPUT")]
+    pub out: PathBuf,
+    /// Replace an existing output file
+    #[arg(long)]
+    pub force: bool,
+}
+
+#[derive(Args, Default)]
+pub(super) struct Camera {
+    /// Override the frame size, e.g. 600x400
+    #[arg(long, value_name = "WIDTHxHEIGHT")]
+    pub size: Option<String>,
+    /// Use the reverse camera
+    #[arg(long)]
+    pub reverse: bool,
+    /// Isolate the effect on clear RGBA
+    #[arg(long)]
+    pub transparent: bool,
+    /// Motion blur samples per frame, 1 to 16
+    #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=16))]
+    pub samples: u32,
+    /// Exposure as a fraction of one frame, 0 to 1
+    #[arg(long, default_value_t = 0.55)]
+    pub shutter: f32,
+}
+
+#[derive(Args)]
+pub(super) struct Visual {
+    #[command(flatten)]
+    pub input: Input,
+    #[command(flatten)]
+    pub camera: Camera,
+}
+
+#[derive(Args)]
+pub(super) struct Times {
+    /// Up to 64 times, e.g. 0,hit,31f..36f,end. Omit for auto
+    #[arg(short, long, value_delimiter = ',', value_name = "TIMES")]
+    pub at: Vec<String>,
+}
+
+#[derive(Args)]
+pub(super) struct Bundle {
+    #[command(flatten)]
+    pub visual: Visual,
+    /// New or empty directory for images and a JSON manifest
+    #[arg(short, long, value_name = "DIR")]
+    pub out: PathBuf,
+    /// Include the mixed stereo soundtrack
+    #[arg(long)]
+    pub wav: bool,
+}
+
+#[derive(Subcommand)]
+pub(super) enum Work {
+    /// Check scene structure and asset paths. Add --audio to mix and check tails
+    #[command(
+        after_help = "Examples with the strike preset\n  fx check shot.fx --ids\n  fx check shot.fx --show blade\n  fx check shot.fx --audio -s hit.at=420ms -s blade.bend=2.5\n  fx new | fx check -\n\nDefault checks include mesh data. Use --audio to decode WAVs and check\ndry and effect tails. Lengthen scene.dur or shorten the named cues and decay.\nUse fx inspect for rendered samples and a listening copy."
+    )]
+    Check {
+        #[command(flatten)]
+        input: Input,
+        /// Mix in memory and report levels and trimmed cue IDs
+        #[arg(long)]
+        audio: bool,
+        /// Include editable IDs and their kinds
+        #[arg(long)]
+        ids: bool,
+        /// Return one source row with its explicit settings (direct or session)
+        #[arg(long, value_name = "ID", conflicts_with_all = ["audio", "ids"])]
+        show: Option<String>,
+    },
+    /// Render one PNG, defaulting to hit or the first effect peak
+    #[command(
+        after_help = "Examples with the strike preset\n  fx frame shot.fx --at hit+25ms -o contact.png\n  fx frame shot.fx -a 30f -s blade.color=#3af --size 600x400 --samples 4 -o cut.png\n\nUse fx check FILE for marks and fx spec samples for exposure timing."
+    )]
+    Frame {
+        #[command(flatten)]
+        visual: Visual,
+        /// Seconds, milliseconds, frames or a mark with offset, e.g. hit+2f
+        #[arg(short, long, value_name = "TIME")]
+        at: Option<String>,
+        #[command(flatten)]
+        file: FileOutput,
+    },
+    /// Make a PNG contact sheet
+    #[command(
+        after_help = "Examples\n  fx sheet shot.fx -o timeline.png\n  fx sheet shot.fx -a 0,hit-2f,hit,hit+3f,end --size 480x320 -o beats.png\n\nFrame ranges like 28f..32f include both ends. See fx spec samples."
+    )]
+    Sheet {
+        #[command(flatten)]
+        visual: Visual,
+        #[command(flatten)]
+        times: Times,
+        #[command(flatten)]
+        file: FileOutput,
+    },
+    /// Inspect key frames, a reverse view, audio levels and timing
+    #[command(
+        after_help = "Examples\n  fx inspect shot.fx -o review\n  fx inspect shot.fx -a hit-2f,hit,hit+4f --reverse -o alternate\n\nOpen sheet, peak (strongest sample), sound chart and mix when present.\nSee report.json for metrics and flags. For audio alone use fx check FILE --audio."
+    )]
+    Inspect {
+        #[command(flatten)]
+        visual: Visual,
+        #[command(flatten)]
+        times: Times,
+        /// New or empty directory for the review files and report.json
+        #[arg(short, long, value_name = "DIR")]
+        out: PathBuf,
+    },
+    /// Compare two shots or use -s to try edits. Overrides affect B only
+    #[command(
+        after_help = "Examples with the strike preset\n  fx compare shot.fx -s blade.width=.55 -a 28f..32f,hit+6f -o wider\n  fx compare shot.fx -s knock.gain_db=-8 --all-frames\n\nSampled mode requires -o. Open compare.png and report.json. Ranges are\ninclusive. Marks and frame numbers use FILE. Both shots share its view.\n--all-frames renders both at every export frame, compares RGBA and 24-bit\naudio, and prints JSON only. Optional -o saves report.json. Match fps and\nduration. Use --size for a smaller proof. Direct command or session only."
+    )]
+    Compare {
+        #[command(flatten)]
+        visual: Visual,
+        /// Second scene. If omitted, use FILE with the supplied -s edits
+        #[arg(value_name = "B")]
+        other: Option<PathBuf>,
+        /// Up to 64 times from FILE, e.g. 0,hit,31f..36f,end
+        #[arg(short, long, value_delimiter = ',', value_name = "TIMES")]
+        at: Vec<String>,
+        /// Verify every frame without a sheet or media files
+        #[arg(long, conflicts_with = "at")]
+        all_frames: bool,
+        /// New or empty directory (optional with --all-frames)
+        #[arg(short, long, value_name = "DIR", required_unless_present = "all_frames")]
+        out: Option<PathBuf>,
+    },
+    /// Mix a 48 kHz stereo WAV, optionally exporting aligned cue stems
+    #[command(
+        after_help = "Examples\n  fx audio shot.fx -o mix.wav --stems layers\n  fx audio shot.fx -s knock.gain_db=-7 -o softer.wav\n\nThe master is limited 24-bit PCM. Stems are aligned, pre-limiter float32 WAVs."
+    )]
+    Audio {
+        #[command(flatten)]
+        input: Input,
+        #[command(flatten)]
+        file: FileOutput,
+        /// New or empty directory for one WAV per active cue
+        #[arg(long, value_name = "DIR")]
+        stems: Option<PathBuf>,
+    },
+    /// Stream AVI, APNG, GIF or (with FFmpeg) MP4, WebM or MOV
+    #[command(
+        after_help = "Examples\n  fx render shot.fx -o shot.avi\n  fx render shot.fx --transparent --samples 4 -o cut.apng\n  fx render shot.fx --size 600x400 -o shot.mp4\n\nAVI and MP4 are opaque. APNG, MOV and WebM preserve alpha. GIF dithers it.\nFor MP4, WebM or MOV set FX_FFMPEG or put ffmpeg on PATH."
+    )]
+    Render {
+        #[command(flatten)]
+        visual: Visual,
+        #[command(flatten)]
+        file: FileOutput,
+        /// Omit sound. GIF and APNG are always silent
+        #[arg(long)]
+        silent: bool,
+    },
+    /// Export numbered PNGs with frame timing and events
+    #[command(alias = "frames")]
+    #[command(
+        after_help = "Examples\n  fx sequence shot.fx -o frames --transparent --wav\n  fx sequence shot.fx --size 450x300 -s scene.fps=24 -o proofs"
+    )]
+    Sequence(Bundle),
+    /// Pack transparent tiles with UVs and events. Default tile size 192x128
+    #[command(
+        after_help = "Examples\n  fx atlas shot.fx -o game --wav\n  fx atlas shot.fx --size 192x128 --columns 8 --padding 2 -o tiles\n\nUV rectangles use a top-left origin and exclude the padding. Reduce --size\nor scene.fps if the sheet exceeds the export limit."
+    )]
+    Atlas {
+        #[command(flatten)]
+        bundle: Bundle,
+        /// Number of tiles per row. Auto fits a near-square texture
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=1024))]
+        columns: Option<u32>,
+        /// Edge extrusion in pixels around each tile
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(0..=32))]
+        padding: u32,
+    },
+}

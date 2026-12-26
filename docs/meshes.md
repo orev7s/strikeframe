@@ -1,0 +1,62 @@
+# Bring a model into the effect
+
+Use a **local binary glTF 2.0 file** for named parts, transforms and colored materials. A geometry-only Wavefront OBJ also works. Strikeframe reads the asset in Rust and renders on the CPU. Modeling applications can be closed during preview and export.
+
+From the project root, inspect the original cut-stone demo, then look at the hit and try a new angle.
+
+```sh
+fx asset-info examples/mesh/jewel.glb
+fx check examples/mesh/ascension.fx
+fx frame examples/mesh/ascension.fx -a hit -o jewel.png
+fx frame examples/mesh/ascension.fx -a hit --reverse -o back.png
+fx compare examples/mesh/ascension.fx -a hit -s relic.pitch=28 -s relic.roll=-20 -s relic.rim=.8 -o angles
+fx render examples/mesh/ascension.fx --samples 3 -o ascension.avi
+```
+
+The demo lives in its own folder. Keep the GLB beside the scene when copying it. `fx asset-info PATH` uses the render loader and reports file bytes, transformed bounds, center, scale for `radius=1`, vertex and triangle counts, degenerate triangles skipped, materials in use and up to 32 part names with triangle counts. GLB counts include each visible node instance. The demo combines 3,292 triangles in four parts, including two instances of one fin. `fx check` and the file-writing step of `fx patch` also validate mesh data.
+
+## A minimal moving emitter
+
+Save this next to `jewel.glb` as `turn.fx`. Run `fx frame turn.fx -a hit --transparent -o isolated.png`. Replace the path with your model or use `-s relic.path=my.obj`. Quotes work for paths with spaces.
+
+```text
+scene Turn dur=2s fps=60 size=900x600 seed=17
+mark hit 1s
+mesh relic path=jewel.glb pos=center at=hit-800ms dur=1.6s radius=~0,1.3,1.3,0 y=0,1.5,1.4,0 angle=20,320 pitch=-18 roll=5,-12 rim=.35 count=160 speed=4 accent=#ffc961 fade_out=140ms
+light arc at=hit-400ms dur=900ms pos=0,2,1 x=-1,1 color=#43daca radius=3 power=2
+flash tip at=hit pos=0,3.5,0 radius=.4 color=#ffc961
+sfx lock metal at=hit dur=680ms gain_db=-8
+```
+
+Use `fx spec mesh` for the short key list. To compare against a neutral import, set `count=0`, `rim=0`, `spill=0` and mute the other effects. For a paint layer confined to the visible model, add `field glaze expr=1 pos=center radius=6 mask=relic bias=8 color=#45fbb0 opacity=.12 dur=2s` after the mesh. Bias here pulls a flat overlay forward so it reaches the faces selected by the matte.
+
+## Fit and motion
+
+| Control | Behavior and defaults |
+| --- | --- |
+| `path` | Required. Local path relative to the scene file, or the working directory for stdin. Jobs snapshot it with the scene. |
+| `pos`, `x y z` | Default center is `0,1,0`. Offsets move the whole asset in world units, Y up. |
+| `radius` | Half the longest side of the transformed bounding box, default 1. The loader centers the whole asset and uniformly scales it before layer rotation. A value of 1 gives a two-unit span, the height of one capsule. |
+| `angle pitch roll` | Degrees, initially 0. Rotate about local Z (roll), then X (pitch), then Y (angle). Use unwrapped values such as `angle=0,720` to turn twice. |
+| `color power` | White tint, power 1. Tint multiplies base and emissive color. Power scales surface radiance, rim and spark brightness. |
+| `accent rim spill` | Accent defaults to #fffaff. `rim` adds grazing-angle emission from 0 to 64. `spill` sets local light strength from 0 to 32, with range 2.6 times radius. Both start at 0. |
+| `count speed gravity width` | Total surface spark births across the layer, 0 to 20,000, default 0. Launch speed defaults to 3 units/s, downward gravity to 2 units/s² and width to .022 units. |
+| `force` | Default 1. The square root scales radius and brightness. Zero disables the layer. |
+| `opacity fade_in fade_out` | Default opaque. Fade the nearest visible surface of each mesh layer once. Internal faces remain hidden. |
+| `bias` | Default 0. Positive values allow the mesh to cross a stage occluder by that view depth. Effects have their own biases. For strict occlusion use `bias=0` on the effect. |
+
+Animate `x y z radius angle pitch roll power opacity rim width` with the normal curve syntax. Times run from 0 to 1 within the layer. Prefix the whole curve with `~` to ease between keys. A fixed seed and particle index pick a face in proportion to its transformed area, then a uniform point on that triangle. The renderer uses the surface normal and motion at birth. Sparks keep flying after the model rotates away. Previews at arbitrary times need no simulation warm-up.
+
+## Depth, light and masks
+
+At each shutter sample, mesh geometry draws before other effects. Four subpixel depth tests resolve edges, intersections and self-occlusion. Triangles crossing the near plane are clipped. World positions, normals and colors use perspective-correct interpolation. Positive linear view depth is compared with the stage floor and cast. Fading overlapping mesh layers composite front to back. Other effects use the resolved depth and coverage of each visible surface. Their existing depth offsets still apply. Transparent and solid exports omit implicit stage occlusion and keep mesh occlusion.
+
+Lights, including spill from other effects, use visible mesh positions and normals as well as stage surfaces. Static material shading approximates the stage key, reflections and edge light. Dynamic lights do not cast shadows. Mesh layers use `blend=over` and can take `mask=actor|target|cast|floor` or the inverted form. Later effects can use `mask=relic` or `mask=!relic`. This matte contains only the visible surface coverage after depth and opacity, excluding sparks and spill. Mesh geometry cannot depend on an earlier effect's matte.
+
+## Export profile and limits
+
+- Export an uncompressed, static **GLB** with one embedded buffer. Use opaque material factors, optionally vertex colors, and bake deformation into the mesh. Disable animations, skinning, morph targets, image textures and compression. Use the default scene or the first scene if no default is set. Without scenes, root nodes are used. The reader follows children, node TRS or affine matrices, inverse-transpose normals and reflected winding. Positions and normals are float VEC3. Indexed or unindexed triangle lists, interleaved attributes and unsigned 8/16/32-bit indices work. `COLOR_0` accepts float or normalized unsigned 8/16-bit RGB(A). Opaque shading uses RGB, metallic and roughness factors, emissive color, optional `KHR_materials_emissive_strength` up to 64 and double-sided flags. Unused UVs, tangents, cameras and extra attributes have no visual effect. Other declared extensions, sparse geometry accessors and unsupported material modes produce errors. See the [Khronos glTF 2.0 specification](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) for the interchange format.
+- For **OBJ**, turn off material export and triangulate complex faces. The standalone reader accepts UTF-8 text, `v x y z` with optional linear RGB in 0–1, `vn`, `vt`, `o`, `g`, positive and relative negative face indices, and simple convex or concave polygons up to 256 corners. It validates UV indices and uses two-sided shading. Explicit normals control smoothing. Missing normals produce flat facets regardless of smoothing groups. `mtllib` and `usemtl` report an error. Use GLB to retain materials.
+- **Exporter notes.** For Blender, use static GLB with flat colors or disable material export in OBJ. For Sculta, export GLB or OBJ directly. GLB keeps colored parts. Avoid a second axis conversion with `sculta convert --to-up y`, since the rotated OBJ can still declare Z up. The OBJ header `# up: Z` is honored before the first position or normal, rotating both from (x, y, z) to (x, z, −y). An OBJ without this declaration is read as Y up. Concave notches are triangulated in the face plane. Export triangles for self-intersecting or nonplanar faces.
+- File limit 32 MiB, GLB JSON 4 MiB, 4,096 nodes, meshes and parts, 64 hierarchy levels, 1,024 materials, 750,000 vertices, 250,000 triangles after instancing. Coordinates must be finite and within ±10⁸. Zero-area faces are skipped. Empty meshes fail. Per shutter sample the limits are 16 visible mesh layers, 500,000 input faces, 4 million triangle-to-tile references and 9 million visible surface pixels across layers. An additional raster budget bounds extreme overdraw.
+- Warm sessions cache decoded geometry and the sampling distribution. Recently written files are checked against their bytes to catch rapid same-size edits. The cache clears at 16 assets, 500,000 stored faces or 64 MiB of retained source bytes. An asset change takes effect on the next frame. No files referenced inside another asset are opened.

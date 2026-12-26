@@ -1,0 +1,6 @@
+[package]
+name = "strike-flow"
+version = "0.1.0"
+edition = "2024"
+description = "Deterministic grid-based smoke, flame and ink sprites"
+publish = false

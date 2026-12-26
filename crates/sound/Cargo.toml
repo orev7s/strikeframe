@@ -1,0 +1,13 @@
+[package]
+name = "strike-sound"
+version = "0.1.0"
+edition = "2024"
+description = "Deterministic 48 kHz stereo sound effects and WAV editing for Strikeframe"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+hound = "3.5"
+
+[dev-dependencies]
+serde_json = "1"

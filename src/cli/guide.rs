@@ -1,0 +1,219 @@
+//! In-binary reference, with option names sourced from the scene compiler.
+mod keys;
+use serde_json::{Value, json};
+use strikeframe::scene::{COMMON, Result, VISUALS};
+
+const PRESETS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/presets.rs"));
+
+pub(super) fn preset(name: &str) -> Result<&'static str> {
+    PRESETS
+        .iter()
+        .find(|p| p.0 == name)
+        .map(|p| p.1)
+        .ok_or_else(|| format!("unknown preset '{name}'. Run fx list for choices"))
+}
+
+pub(super) fn list() -> Value {
+    json!({"presets":PRESETS.iter().map(|p|p.0).collect::<Vec<_>>(),
+        "visuals":VISUALS.iter().map(|v|v.0).collect::<Vec<_>>(),"sounds":strike_sound::KINDS,
+        "next":["fx new PRESET -o shot.fx","fx spec KIND"]})
+}
+
+pub(super) fn spec(kind: Option<&str>) -> Result<Value> {
+    let Some(k) = kind else {
+        return Ok(json!({
+            "format":"UTF-8 .fx, one statement per line. Quote spaces. Use // for comments. IDs are unique.",
+            "example":["scene \"First cut\" dur=1.5s fps=60","mark hit 500ms","slash blade at=hit-168ms dur=400ms color=#ff163c","flash spark at=hit","sfx knock impact at=hit gain_db=-5"],
+            "time":"Seconds, s, ms, f, hit+2f or end-1f. Link image and sound to one mark.",
+            "topics":"scene mark point let visual curves mask field math flow mesh plate sfx sample samples",
+            "learn":"fx list for kinds. Try fx spec slash,impact or fx spec slash.width. Use fx help COMMAND for options."
+        }));
+    };
+    if k.contains(',') {
+        let mut topics = json!({});
+        for name in k.split(',') {
+            topics[name] = topic(name)?;
+        }
+        return Ok(topics);
+    }
+    let answer = topic(k)?;
+    Ok(if answer.is_string() { json!({k:answer}) } else { answer })
+}
+
+fn topic(k: &str) -> Result<Value> {
+    match k {
+        "scene" => Ok(json!({
+            "syntax":"scene \"Name\" dur=2s fps=60 size=900x600 bg=stage seed=1 bloom=.65",
+            "limits":{"dur":"10ms..60s","fps":"1..240","size":"16..4096 per axis, up to 9 MP","seed":"unsigned 64-bit","bloom":"0..3"},
+            "format":"First row. Options shown are defaults. 1 MiB, 256 rows. IDs match [A-Za-z_][A-Za-z0-9_]{0,63}.",
+            "bg":"stage | blocky | transparent | black | #RGB | #RRGGBB | plate (requires a plate row)",
+            "edit":"fx patch shot.fx scene.fps=30 scene.dur=2s -o retimed.fx",
+            "next":"fx spec visual,sfx"
+        })),
+        "mark" | "time" => Ok(json!({
+            "syntax":"mark ID TIME","example":["mark hit 500ms","mark release hit+2f","flash star at=hit","sfx pop crack at=release"],
+            "units":"Seconds, s, ms or f at scene fps. at accepts one offset from a mark or end. Use 0 <= at < scene.dur. dur is a length.",
+            "preview":"fx frame shot.fx -a hit-1f -o lead.png","edit":"-s hit.at=600ms moves all linked cues"
+        })),
+        "point" => Ok(json!({
+            "syntax":"point ID X,Y,Z","units":"World coordinates -128..128. Y points up. A capsule is 2 units tall.",
+            "anchors":{"actor":[1.7,1,0],"target":[-1.7,1,0],"center":[0,1,0],"base":[1.7,0.02,0],"foot":[-1.7,0.02,0],"floor":[0,0.02,0]},
+            "example":["point sky 0,5,-1","bolt arc from=sky to=target"],"edit":"-s sky.pos=1,6,0"
+        })),
+        "let" => Ok(json!({
+            "syntax":"let ID VALUE","use":"$ID replaces a whole value in a statement",
+            "example":["let weight 1.4","sparks embers force=$weight","sfx thud impact force=$weight"],"edit":"-s weight.value=1.1"
+        })),
+        "curves" | "curve" => Ok(json!({
+            "parameters":"power opacity radius angle x y z width dissolve pitch roll rim (when supported)",
+            "time":"0..1 across layer duration. Up to 128 equally spaced values or increasing time:value keys. Prefix ~ for smoothstep per segment. Endpoints hold.",
+            "sfx":"pan gain_db width follow dry playback after trims, speed and WAV pitch. Reverse flips sound only. Echo and reverb tails hold the last value.",
+            "sound_example":"sfx arc charge dur=800ms pan=~-.8,.7 gain_db=-3,-6 width=1.4,.1",
+            "example":"orb pulse dur=1s radius=~0:.05,.62:1.3,1:0 opacity=0,1,1,0 y=0,1.2"
+        })),
+        "visual" => Ok(json!({
+            "syntax":"KIND ID at=TIME dur=LENGTH key=value ...","common":COMMON,
+            "position":"pos or from takes a point or x,y,z. x y z offset both endpoints. World units, Y up. angle in degrees. Positive bias pulls forward for occlusion.",
+            "color":"#RGB or #RRGGBB. power 0..64, opacity 0..1, spill 0..32, force 0..4.",
+            "mix":"blend=add|over|screen|multiply. Mesh geometry first, other effects in source order.",
+            "timing":"at defaults to 0. fade_in and fade_out take durations. mute=true disables the layer.",
+            "next":"fx spec point,mask,curves or one key like fx spec slash.width"
+        })),
+        "mask" | "masks" => Ok(json!({
+            "syntax":"mask=earlierID|actor|target|cast|floor. Prefix ! to invert. Up to 16 distinct masks.",
+            "coverage":"An inactive layer gives zero coverage. Stage masks work on transparent exports too. Mesh accepts only stage masks. Later effects can use the visible mesh surface as a mask.",
+            "example":["field disc pos=center expr=\"smoothstep(.8,.75,r)\" color=#248","field stripes pos=center mask=disc expr=\"step(.5,fract(6*y+t))\" color=#fc4"]
+        })),
+        "samples" | "sampling" => Ok(json!({
+            "review":"sheet, inspect and compare auto-pick up to six times. -a replaces them with 1..64 times, in order. 28f..32f includes both ends. end is the duration, beyond the last export frame.",
+            "export":"Frame i seeks i/fps seconds from i=0 while i/fps < dur. --samples 1..16 averages centered subframes. --shutter 0..1 sets exposure in frame units (.55 default). One sample or zero shutter seeks exactly.",
+            "compare":"--all-frames checks every export time at matched fps and duration. rgba_equal compares all bytes. changed_frames uses premultiplied RGB and alpha.",
+            "wav":"fx spec sample for WAV input"
+        })),
+        "math" | "expressions" | "expression" => Ok(json!({
+            "domain":"x,y in -1..1, t in 0..1 across the layer, r=length(x,y), a=atan2(y,x) radians, seed, pi, tau. Nonfinite results become zero.",
+            "syntax":"One scalar. Decimal or 1e-3, parentheses, + - * / % ^. Power binds before unary minus and associates right. % keeps dividend sign.",
+            "unary":"sin cos tan asin acos atan abs sign floor ceil round sqrt exp exp2 log log2 fract saturate",
+            "binary":"atan2(y,x) pow(x,n) min(x,y) max(x,y) mod(x,y) length(x,y) step(edge,x)",
+            "range":"fract(x)=x-floor(x). mod uses floor division. saturate clamps to 0..1. clamp(x,lo,hi), mix(a,b,u), smoothstep(lo,hi,x). Swap edges for a falling ramp.",
+            "texture":"noise(x,y) and five-octave fbm(x,y) return 0..1. circle(x,y,radius) and box(x,y,halfWidth,halfHeight) give signed distance, negative inside.",
+            "limits":"4096 bytes, 512 terms, depth 48, 252 compiled instructions.",
+            "example":"field petals pos=center radius=1.4 expr=\"exp(-54*abs(r-.54-.21*cos(6*a+4*t)))*sin(pi*t)\" color=#6fc"
+        })),
+        "flow" => Ok(json!({
+            "anchors":"Fire and smoke rise from pos (default foot). Ink spreads around pos (default target). Camera-facing. Negative bias can cut a plume against the floor.",
+            "controls":"grid=32..256 per side (128 default). wind=-1..1, turbulence=0..3. Use color to tint. angle rotates the flow. radius sets half its canvas width.",
+            "preview":"Try grid=64 in a session. Up to 786432 active grid cells.",
+            "example":"fire plume pos=foot dur=1.2s radius=2 grid=96 wind=.2 turbulence=1"
+        })),
+        "plate" => Ok(json!({
+            "example":"plate back path=\"clean.png\" x=.5 y=.5 scale=1",
+            "sequence":"plate back path=\"frames\" frames=60 first=0 fps=30",
+            "source":"One scene-relative still PNG or directory of %05d.png frames. Omit bg or set bg=plate. First defaults to 0, fps to scene fps. Holds last frame. Add WAV via sfx sample.",
+            "placement":"x,y position the VFX center in output fractions (-2..3). scale=.05..8. Curves span scene duration. --transparent and atlas omit plate and placement.",
+            "limits":"4096 px/axis, 9 MP, 64 MiB per PNG. Up to 4096 frames and 4 GiB total. first+frames <= 100000."
+        })),
+        "sfx.pan" => Ok(json!("Equal-power pan from -1 left to 1 right, default 0 center. Try pan=~-.85,.7 across dry playback. See fx spec curves.")),
+        "sfx.width" => Ok(json!("Stereo spread 0..2, default 1. Try width=1.5,.2 to narrow the sound. Zero folds to mono before panning. Hard pans remove the side signal. See fx spec curves.")),
+        "sfx.gain_db" => Ok(json!("Output level after cue effects, -96..24 dB, default 0. Try gain_db=~0:-9,.6:-3,1:-12. Keys interpolate in dB. Use mute=true for silence. See fx spec curves.")),
+        "sfx" | "sound" => Ok(json!({
+            "syntax":"sfx ID KIND at=0 dur=600ms key=value ...","kinds":strike_sound::KINDS,"detail":"fx spec sfx.KIND, e.g. fx spec sfx.fire",
+            "source":"seed, force=0..4 (0 mutes, 1 neutral, higher adds weight), mute, reverse, speed=.125..8, pitch=-36..36 semitones, fade_in and fade_out in playback time",
+            "mix":"gain_db=-96..24, pan=-1 left to 1 right, width=0 mono to 2 wide (1 original). All three take curves over dry playback. See fx spec curves or fx spec sfx.pan.",
+            "eq":"highpass_hz lowpass_hz (10..22000), mid_hz (40..16000), bass_db mid_db treble_db (-18..18)",
+            "dynamics":"drive=0..1 threshold_db=-72..0 ratio=1..20",
+            "space":"echo=0..1 echo_ms=5..2000 feedback=0..0.9 reverb=0..1 decay=.1s..8s",
+            "example":"sfx slide wind pan=~-.8,.8 gain_db=-12,-3,-9 width=1,.2",
+            "try":"fx new airlock -o door.fx && fx audio door.fx -o mix.wav --stems layers"
+        })),
+        _ if VISUALS.iter().any(|v| v.0 == k) => Ok(visual(k)),
+        _ if strike_sound::KINDS.contains(&k) => Ok(sound(k)),
+        _ if k
+            .strip_prefix("sfx.")
+            .is_some_and(|name| strike_sound::KINDS.contains(&name)) =>
+        {
+            Ok(sound(&k[4..]))
+        }
+        _ if k.contains('.') => keys::lookup(k),
+        _ => Err(format!(
+            "unknown topic '{k}'. Use fx list for kinds, fx spec for topics or fx help COMMAND"
+        )),
+    }
+}
+
+fn visual(k: &str) -> Value {
+    let (_, desc, keys) = VISUALS.iter().find(|v| v.0 == k).unwrap();
+    let sample = match k {
+        "slash" | "trail" => "from=actor to=target dur=400ms sweep=.42 bend=1.8 width=.4",
+        "beam" | "bolt" => "from=actor to=target dur=280ms color=#63bfff",
+        "cracks" => "pos=foot radius=2.6 count=9",
+        "sparks" | "shards" | "dust" => "pos=target count=48 speed=7 direction=-1,1,0 spread=80",
+        "vortex" => "pos=center radius=1.4 count=120 speed=2",
+        "flash" => "pos=target dur=110ms radius=1.1 count=6",
+        "halo" | "light" => "pos=target dur=460ms radius=2 power=0,1,0 color=#f35",
+        "rays" => "count=48 spread=135 angle=30 radius=3",
+        "wave" | "seal" | "ring" => "plane=ground pos=foot radius=2.4 width=.04",
+        "orb" | "portal" => "pos=center radius=~.1,1.2,.1 speed=2",
+        "warp" => "pos=target radius=2 warp=.16",
+        "fire" | "smoke" | "ink" => "pos=foot dur=1.2s grid=96 wind=.2 turbulence=1",
+        "field" => "pos=center expr=\"exp(-50*abs(r-.8*t))\"",
+        "sprite" => "path=\"art/sigil.png\" dissolve=0,1",
+        "mesh" => "path=jewel.glb pos=center radius=1 angle=0,180 pitch=15 rim=2 accent=#6ff count=120 speed=3",
+        _ => "pos=center",
+    };
+    let mut item = json!({"kind":k,"effect":desc,"keys":keys,"common":COMMON,
+        "example":format!("{k} fx1 {sample}"),"next":"fx spec visual or fx spec curves"});
+    let note = match k {
+        "slash" | "trail" => {
+            "sweep is the fraction of dur until the tip reaches to. bend and sway curve the path in world units."
+        }
+        "sparks" | "shards" | "dust" => {
+            "spread is a cone half-angle in degrees, speed is world units per second. count 0..20000, bounce 0..1."
+        }
+        "wave" | "seal" | "ring" => "plane=ground|face|vertical. Angles use degrees.",
+        "fire" | "smoke" | "ink" => {
+            "grid 32..256, wind -1..1, turbulence 0..3. Use a low grid while iterating."
+        }
+        "field" => {
+            "Scalar expression over x,y (-1..1), r, a, t (0..1), seed, pi, tau. Supports arithmetic, sin, cos, abs, exp, smoothstep, noise, fbm, circle and box."
+        }
+        "sprite" => "PNG path is relative to the scene file. dissolve ranges from 0 to 1.",
+        "mesh" => "Local static GLB or geometry OBJ relative to scene. radius fits half the longest side. angle/pitch/roll animate Y/X/Z in degrees. rim 0..64, count 0..20000 surface sparks, both default 0. blend=over, stage masks only. Use mask=fx1 on a later effect. See fx asset-info PATH.",
+        _ => "",
+    };
+    if !note.is_empty() {
+        item["note"] = json!(note)
+    }
+    if k == "fire" {
+        item["also"] = json!("fx spec sfx.fire for the sound")
+    }
+    item
+}
+
+fn sound(k: &str) -> Value {
+    let desc = match k {
+        "whoosh" => "Air displacement peaking near 60% of the cue",
+        "impact" => "Close attack with a descending sub thud",
+        "crack" => "Fast, dry snap",
+        "metal" => "Inharmonic metallic ring",
+        "debris" => "Scattered impacts and diminishing bounces",
+        "rumble" => "Low turbulent vibration",
+        "thunder" => "Initial report, reflections and rolling bass",
+        "charge" => "Rising pulses peaking near the end",
+        "zap" => "A short downward electrical sweep",
+        "fire" => "Roar, hiss and scattered pops",
+        "wind" => "Gusts and filtered broadband air",
+        "glass" => "Brittle fracture and falling shards",
+        "sample" => {
+            "Scene-relative mono/stereo WAV up to 384 kHz (8/16/24/32-bit PCM or float32). From trim_start (default 0) to the earliest of absolute trim_end (exclusive), trim_start + dur (default 600ms), or EOF. Varispeed multiplies speed by 2^(pitch/12)."
+        }
+        _ => unreachable!(),
+    };
+    let args = if k == "sample" {
+        " path=\"foley.wav\" trim_start=120ms trim_end=700ms pan=~-.5,.7"
+    } else {
+        ""
+    };
+    json!({"kind":k,"sound":desc,"example":format!("sfx cue {k}{args} dur=650ms gain_db=-6"),
+        "next":"fx spec sfx for effects, pan, fades and filters"})
+}

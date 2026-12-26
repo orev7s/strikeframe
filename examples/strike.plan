@@ -1,0 +1,14 @@
+# fx run examples/strike.plan -o cuts --manual
+input strike.fx
+
+pass draft
+  check
+  sheet --size 360x240 -a 0,hit-6f,hit,hit+4f,hit+14f,end
+
+pass impact
+  set knock.pitch=-3 wake.radius=2.4 cinders.count=86
+  inspect --size 450x300 -a hit-3f,hit,hit+4f,hit+10f,hit+18f,hit+30f
+
+pass deliver
+  audio -o mix.wav --stems layers
+  render --size 450x300 -o cut.avi
