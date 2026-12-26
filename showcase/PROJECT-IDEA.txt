@@ -1,0 +1,17 @@
+STRIKEFRAME
+
+We’re building a VFX and sound design studio that a coding agent can run entirely from the terminal.
+
+Imagine telling Claude Code or Codex to make a sword slash that tears through the air, throws gold sparks across the floor and lands with a metallic crack. Then you say, “Keep that red trail exactly the same. Make the impact feel twice as heavy without making it louder.”
+
+That second request is the whole reason we’re building it.
+
+Strikeframe gives the agent an editable scene. The slash, sparks, light, air movement, impact, and falling debris can all be changed independently. They share a clock, so moving the moment of contact four frames later can move everything tied to it in one edit.
+
+The engine is written in Rust and runs locally with a command called fx. An agent can start from built-in help, put a whole sequence of commands together, and render the actual result without opening a window. It gets a few important frames, sound timing, a comparison with the last version, and the files it needs to look closer. The goal is to spend as few tokens as possible repeating instructions and describing unchanged work.
+
+You choose how independent the agent gets to be. It can work through several passes automatically, or show you each result and stop until you approve it. If the session dies halfway through a render, we want it to keep the finished work and pick up where it left off.
+
+There’s a real 3D stage with lighting and depth. The idea is to let you bring models in from Blender or Sculta, make effects interact with their surfaces, and take the result straight into a game or a video. You get the editable project, transparent animation, sprite sheets, individual sound layers, or the finished clip.
+
+We’re building this as an open-source tool. The test is simple. Can a fresh coding agent get from an idea to something you’d actually ship, look at it, hear it, improve it and export it using only the CLI?
