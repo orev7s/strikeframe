@@ -47,7 +47,7 @@ impl Session {
         let shot = &self.active;
         match (verb, args) {
             ("help", []) => Ok(json!({
-                "read":"check [--ids] [--audio] | show [ID] | spec [KIND] | list",
+                "read":"check [--ids] [--audio] | show [ID or ID.KEY,...] | spec [TOPIC ...] | list",
                 "edit":"set ID.KEY=VALUE ... | checkpoint NAME | rollback NAME | undo | redo",
                 "preview":"frame -a hit -o shot.png | inspect -o DIR | compare -s ID.KEY=VALUE -o DIR",
                 "export":"sheet | render | sequence | atlas | audio. Use normal fx arguments, omitting the input file.",
@@ -55,7 +55,7 @@ impl Session {
                 "session":"refresh clears cached media. quit or EOF ends the session without saving."
             })),
             ("list", []) => Ok(guide::list()),
-            ("spec", [] | [_]) => guide::spec(args.first().map(String::as_str)),
+            ("spec", _) => guide::spec(args),
             ("show", []) => Ok(json!({"source":shot.doc.text()})),
             ("show", [id]) => super::check::show(shot, id),
             ("set", []) => Err("set needs an edit, e.g. set blade.width=.55".into()),

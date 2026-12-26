@@ -3,21 +3,21 @@ use std::path::PathBuf;
 
 const GUIDE: &str = r#"{about}
 
-First shot in an empty directory
+First shot
   fx new strike -o shot.fx
   fx frame shot.fx -a hit --size 450x300 -o hit.png
 
-Find IDs, try an edit, then save and review it
+Find IDs, read values and limits, try an edit, save and review
   fx check shot.fx --ids --audio
-  fx check shot.fx --show blade
+  fx check shot.fx --show blade.width,knock.gain_db
   fx frame shot.fx -s hit.at=550ms -a hit+2f -o later.png
   fx patch shot.fx hit.at=550ms -o later.fx
   fx inspect later.fx --size 360x240 -o review
-  fx compare later.fx -s knock.gain_db=-8 --all-frames
-Open review/sheet.png and review/mix.wav. See flags and report.json for issues.
+  fx compare later.fx -s knock.gain_db=-8 --all-frames --size 360x240
+Open review/sheet.png and review/mix.wav. See review/report.json for flags.
 
-Iterate in memory (write before exit)
-  printf '%s\n' 'set blade.width=.6' 'frame -o wide.png' 'quit' | fx session shot.fx
+Iterate in memory (write to save)
+  printf '%s\n' 'show blade' 'set blade.width=.6' 'frame -o wide.png' | fx session shot.fx
 
 Restartable render (POSIX shell)
   printf '%s\n' 'input shot.fx' 'pass cut' 'render -o clip.avi' > cut.plan
@@ -25,15 +25,15 @@ Restartable render (POSIX shell)
   fx run - -o gated --manual < cut.plan
   fx status gated
   fx approve gated cut
-Open each preview before approval. After interruption use fx resume DIR.
+Open previews before approval. After interruption use fx resume DIR.
 
-fx help COMMAND    options and examples         fx --version
-fx list            presets and kinds           fx spec     scene language
-fx spec slash      effect and example          fx spec slash.width,bolt.sweep
-More commands      sheet  audio  render  sequence  atlas  asset-info  stop
+fx help COMMAND   options and examples       fx --version
+fx list           presets and kinds          fx spec   scene language
+fx spec slash     effect and example         fx spec slash.width,sfx.pitch
+More commands     sheet  audio  render  sequence  atlas  asset-info  stop
 
-Use - for scene stdin, fresh output paths and -s ID.KEY=VALUE for temporary edits.
-JSON on stdout except help, version and bare fx new. Errors on stderr.
+Use - for stdin, fresh paths and -s ID.KEY=VALUE for temporary edits.
+JSON except help, version and bare fx new. Errors on stderr (session uses stdout).
 "#;
 
 #[derive(Parser)]
@@ -53,14 +53,16 @@ pub(super) enum Command {
     List,
     /// Get the .fx syntax or details about a kind, e.g. slash or sfx
     #[command(
-        after_help = "Examples\n  fx spec\n  fx spec field,math\n  fx spec slash.width,bolt.sweep\n  fx spec sfx.fire\n\nUse fx list for kinds. Separate topics with commas for one JSON reply."
+        after_help = "Examples\n  fx spec\n  fx spec field,math\n  fx spec slash.width,bolt.sweep\n  fx spec scene.fps sfx.pitch sfx.fire\n\nUse fx list for kinds. Group topics with spaces or commas. For values in\na shot, use fx check FILE --show ID.KEY,ID.KEY."
     )]
     Spec {
-        /// A language topic, kind or visual KIND.KEY
-        kind: Option<String>,
+        /// Language topics, kinds or KIND.KEY settings
+        topics: Vec<String>,
     },
     /// Validate a local GLB or OBJ and report bounds, parts and triangle counts
-    #[command(after_help = "For your local model, use fx asset-info PATH.glb or PATH.obj. See fx spec mesh.")]
+    #[command(
+        after_help = "Example (POSIX shell)\n  printf '%s\\n' 'v -1 0 0' 'v 1 0 0' 'v 0 2 0' 'f 1 2 3' > shard.obj\n  fx asset-info shard.obj\n  fx spec mesh"
+    )]
     AssetInfo { path: PathBuf },
     /// Write an editable preset, or print its source if -o is omitted
     #[command(
@@ -184,7 +186,7 @@ pub(super) struct Bundle {
 pub(super) enum Work {
     /// Check scene structure and asset paths. Add --audio to mix and check tails
     #[command(
-        after_help = "Examples with the strike preset\n  fx check shot.fx --ids\n  fx check shot.fx --show blade\n  fx check shot.fx --audio -s hit.at=420ms -s blade.bend=2.5\n  fx new | fx check -\n\nDefault checks include mesh data. Use --audio to decode WAVs and check\ndry and effect tails. Lengthen scene.dur or shorten the named cues and decay.\nUse fx inspect for rendered samples and a listening copy."
+        after_help = "Examples with the strike preset\n  fx check shot.fx --ids\n  fx check shot.fx --show blade\n  fx check shot.fx --show hit.at,blade.width,knock.pan\n  fx check shot.fx --audio -s hit.at=420ms -s blade.bend=2.5\n  fx new | fx check -\n\n--show reads source values. A null value uses the default. Try fx spec slash.\nChecks include mesh data. Add --audio to decode WAVs and check tails.\nFor a cut tail, lengthen scene.dur or shorten the cue or decay. See fx inspect."
     )]
     Check {
         #[command(flatten)]
@@ -195,8 +197,8 @@ pub(super) enum Work {
         /// Include editable IDs and their kinds
         #[arg(long)]
         ids: bool,
-        /// Return one source row with its explicit settings (direct or session)
-        #[arg(long, value_name = "ID", conflicts_with_all = ["audio", "ids"])]
+        /// Read rows (ID) or settings with limits (ID.KEY), comma-separated
+        #[arg(long, value_name = "ID[.KEY],...", conflicts_with_all = ["audio", "ids"])]
         show: Option<String>,
     },
     /// Render one PNG, defaulting to hit or the first effect peak
@@ -239,7 +241,7 @@ pub(super) enum Work {
     },
     /// Compare two shots or use -s to try edits. Overrides affect B only
     #[command(
-        after_help = "Examples with the strike preset\n  fx compare shot.fx -s blade.width=.55 -a 28f..32f,hit+6f -o wider\n  fx compare shot.fx -s knock.gain_db=-8 --all-frames\n\nSampled mode requires -o. Open compare.png and report.json. Ranges are\ninclusive. Marks and frame numbers use FILE. Both shots share its view.\n--all-frames renders both at every export frame, compares RGBA and 24-bit\naudio, and prints JSON only. Optional -o saves report.json. Match fps and\nduration. Use --size for a smaller proof. Direct command or session only."
+        after_help = "Examples with the strike preset\n  fx compare shot.fx -s blade.width=.55 -a 28f..32f,hit+6f -o wider\n  fx compare shot.fx -s knock.gain_db=-8 --all-frames --size 360x240\n\nSampled mode requires -o. Open compare.png and report.json. Inclusive ranges\nuse FILE's clock and both shots share its view. Sound-only shots get waveforms.\n--all-frames compares RGBA and stereo PCM24 at matched fps and duration.\nMatch sizes and backgrounds or override with --size and --transparent.\nJSON only. Optional -o saves report.json. Direct command or session only."
     )]
     Compare {
         #[command(flatten)]
@@ -254,7 +256,12 @@ pub(super) enum Work {
         #[arg(long, conflicts_with = "at")]
         all_frames: bool,
         /// New or empty directory (optional with --all-frames)
-        #[arg(short, long, value_name = "DIR", required_unless_present = "all_frames")]
+        #[arg(
+            short,
+            long,
+            value_name = "DIR",
+            required_unless_present = "all_frames"
+        )]
         out: Option<PathBuf>,
     },
     /// Mix a 48 kHz stereo WAV, optionally exporting aligned cue stems

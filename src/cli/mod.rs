@@ -76,7 +76,7 @@ fn failure(error: &str) -> Value {
     } else if error.contains("unknown timing mark '") {
         json!({"error":error,"hint":"Use fx check FILE for marks or try a frame number like 0f"})
     } else {
-        json!({"error":error})
+        guide::diagnostic(error).unwrap_or_else(|| json!({"error":error}))
     }
 }
 
@@ -107,7 +107,7 @@ fn dispatch(command: Command) -> Result<Value> {
     match command {
         Command::Pass(pass) => pass.run(),
         Command::List => Ok(guide::list()),
-        Command::Spec { kind } => guide::spec(kind.as_deref()),
+        Command::Spec { topics } => guide::spec(&topics),
         Command::AssetInfo { path } => strikeframe::render::asset_info(&path),
         Command::New {
             preset,
@@ -184,7 +184,9 @@ impl Work {
         };
         let s = &shot.scene;
         match &self {
-            Self::Check { audio, ids, show, .. } => check::run(shot, *audio, *ids, show.as_deref()),
+            Self::Check {
+                audio, ids, show, ..
+            } => check::run(shot, *audio, *ids, show.as_deref()),
             Self::Frame { visual, at, file } => {
                 let view = visual.camera.view(s, false, edits)?;
                 let t = at
@@ -248,11 +250,19 @@ impl Work {
                 };
                 let view = visual.camera.view(s, false, edits)?;
                 if *all_frames {
+                    if s.fps != b.scene.fps || s.duration != b.scene.duration {
+                        return Err(format!(
+                            "--all-frames needs matching fps and duration ({} fps, {}s vs {} fps, {}s). Remove --all-frames and use -o DIR for sampled compare",
+                            s.fps, s.duration, b.scene.fps, b.scene.duration
+                        ));
+                    }
                     if s.size != b.scene.size && visual.camera.size.is_none() {
                         return Err("frame sizes differ. Set a shared --size WIDTHxHEIGHT".into());
                     }
                     if s.bg != b.scene.bg && !visual.camera.transparent {
-                        return Err("backgrounds differ. Match scene.bg or compare --transparent".into());
+                        return Err(
+                            "backgrounds differ. Match scene.bg or compare --transparent".into(),
+                        );
                     }
                     if let Some(dir) = out {
                         output::empty_dir(dir)?;

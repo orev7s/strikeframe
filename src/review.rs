@@ -51,7 +51,7 @@ fn audio_flags(scene: &Scene, r: &strike_sound::MixReport, out: &mut Value, flag
     if !trimmed.is_empty() {
         flags.push("audio_tail_trimmed");
         out["truncated"] = json!(trimmed);
-        out["hint"] = json!("Lengthen scene.dur or shorten the named cues or decay. Recheck with --audio.");
+        out["hint"] = json!("Lengthen scene.dur or shorten the named cues or decay. Run fx check FILE --audio.");
     }
     if r.limited_frames > 0 {
         flags.push("limited");
@@ -206,12 +206,13 @@ pub fn compare_all(
     dir: Option<&Path>,
 ) -> Result<Value> {
     view.validate()?;
-    if a.fps != b.fps || a.duration != b.duration {
-        return Err(format!(
-            "--all-frames needs matching fps and duration ({} fps, {}s vs {} fps, {}s). Use sampled compare -o DIR for different timelines",
-            a.fps, a.duration, b.fps, b.duration
-        ));
-    }
+    debug_assert_eq!((a.fps, a.duration), (b.fps, b.duration));
+    // Fail on a bad WAV before rendering potentially thousands of frames.
+    let audio_changed = if a.sounds.is_empty() && b.sounds.is_empty() {
+        json!(false)
+    } else {
+        sound::compare(&sound::mix(a)?, &sound::mix(b)?)["changed"].clone()
+    };
     let frames = a.frame_count();
     let mut first = None;
     let mut last = None;
@@ -232,11 +233,6 @@ pub fn compare_all(
             }
         }
     }
-    let audio_changed = if a.sounds.is_empty() && b.sounds.is_empty() {
-        json!(false)
-    } else {
-        sound::compare(&sound::mix(a)?, &sound::mix(b)?)["changed"].clone()
-    };
     let mut summary = json!({"all_frames":true,"frames":frames,"fps":a.fps,"size":view.size,
         "changed_frames":changed,"rgba_equal":rgba_equal,"audio_changed":audio_changed});
     if first.is_some() {

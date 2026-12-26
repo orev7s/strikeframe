@@ -1,5 +1,6 @@
 //! In-binary reference, with option names sourced from the scene compiler.
 mod keys;
+pub(super) use keys::{diagnostic, lookup};
 use serde_json::{Value, json};
 use strikeframe::scene::{COMMON, Kind, Result, VISUALS};
 
@@ -19,25 +20,36 @@ pub(super) fn list() -> Value {
         "next":["fx new PRESET -o shot.fx","fx spec KIND"]})
 }
 
-pub(super) fn spec(kind: Option<&str>) -> Result<Value> {
-    let Some(k) = kind else {
+pub(super) fn spec(args: &[String]) -> Result<Value> {
+    if args.is_empty() {
         return Ok(json!({
             "format":"UTF-8 .fx, one statement per line. Quote spaces. Use // for comments. IDs are unique.",
             "example":["scene \"First cut\" dur=1.5s fps=60","mark hit 500ms","slash blade at=hit-168ms dur=400ms color=#ff163c","flash spark at=hit","sfx knock impact at=hit gain_db=-5"],
             "time":"Seconds, s, ms, f, hit+2f or end-1f. Link image and sound to one mark.",
             "topics":"scene mark point let visual curves mask field math flow mesh plate sfx sample samples",
-            "learn":"fx list for kinds. Try fx spec slash,impact or fx spec slash.width. Use fx help COMMAND for options."
+            "learn":"fx list for kinds. Group topics or keys with fx spec slash,impact,scene.fps. Use fx help COMMAND for options."
         }));
-    };
-    if k.contains(',') {
+    }
+    let mut names = args.iter().flat_map(|arg| arg.split(',')).map(str::trim);
+    let k = names.next().unwrap();
+    if args.len() > 1 || args[0].contains(',') {
         let mut topics = json!({});
-        for name in k.split(',') {
-            topics[name] = topic(name)?;
+        for name in std::iter::once(k).chain(names) {
+            if name.is_empty() {
+                return Err("empty spec topic. Try fx spec slash.width,bolt.sweep".into());
+            }
+            if topics.get(name).is_none() {
+                topics[name] = topic(name)?;
+            }
         }
         return Ok(topics);
     }
     let answer = topic(k)?;
-    Ok(if answer.is_string() { json!({k:answer}) } else { answer })
+    Ok(if answer.is_string() {
+        json!({k:answer})
+    } else {
+        answer
+    })
 }
 
 fn topic(k: &str) -> Result<Value> {
@@ -52,8 +64,8 @@ fn topic(k: &str) -> Result<Value> {
         })),
         "mark" | "time" => Ok(json!({
             "syntax":"mark ID TIME","example":["mark hit 500ms","mark release hit+2f","flash star at=hit","sfx pop crack at=release"],
-            "units":"Seconds, s, ms or f at scene fps. at accepts one offset from a mark or end. Use 0 <= at < scene.dur. dur is a length.",
-            "preview":"fx frame shot.fx -a hit-1f -o lead.png","edit":"-s hit.at=600ms moves all linked cues"
+            "units":"Seconds, s, ms or f at scene fps. at accepts one offset from a mark or end. Use 0 <= at < scene.dur. Moving a mark retimes every linked cue.",
+            "preview":"fx frame shot.fx -a hit-1f -o lead.png","edit":"-s hit.at=600ms"
         })),
         "point" => Ok(json!({
             "syntax":"point ID X,Y,Z","units":"World coordinates -128..128. Y points up. A capsule is 2 units tall.",
@@ -109,13 +121,11 @@ fn topic(k: &str) -> Result<Value> {
         "plate" => Ok(json!({
             "example":"plate back path=\"clean.png\" x=.5 y=.5 scale=1",
             "sequence":"plate back path=\"frames\" frames=60 first=0 fps=30",
+            "try":"fx frame shot.fx -a 0 -o clean.png",
             "source":"One scene-relative still PNG or directory of %05d.png frames. Omit bg or set bg=plate. First defaults to 0, fps to scene fps. Holds last frame. Add WAV via sfx sample.",
             "placement":"x,y position the VFX center in output fractions (-2..3). scale=.05..8. Curves span scene duration. --transparent and atlas omit plate and placement.",
             "limits":"4096 px/axis, 9 MP, 64 MiB per PNG. Up to 4096 frames and 4 GiB total. first+frames <= 100000."
         })),
-        "sfx.pan" => Ok(json!("Equal-power pan from -1 left to 1 right, default 0 center. Try pan=~-.85,.7 across dry playback. See fx spec curves.")),
-        "sfx.width" => Ok(json!("Stereo spread 0..2, default 1. Try width=1.5,.2 to narrow the sound. Zero folds to mono before panning. Hard pans remove the side signal. See fx spec curves.")),
-        "sfx.gain_db" => Ok(json!("Output level after cue effects, -96..24 dB, default 0. Try gain_db=~0:-9,.6:-3,1:-12. Keys interpolate in dB. Use mute=true for silence. See fx spec curves.")),
         "sfx" | "sound" => Ok(json!({
             "syntax":"sfx ID KIND at=0 dur=600ms key=value ...","kinds":strike_sound::KINDS,"detail":"fx spec sfx.KIND, e.g. fx spec sfx.fire",
             "source":"seed, force=0..4 (0 mutes, 1 neutral, higher adds weight), mute, reverse, speed=.125..8, pitch=-36..36 semitones, fade_in and fade_out in playback time",
@@ -134,7 +144,7 @@ fn topic(k: &str) -> Result<Value> {
         {
             Ok(sound(&k[4..]))
         }
-        _ if k.contains('.') => keys::lookup(k),
+        _ if k.contains('.') => keys::lookup(k).map(Value::String),
         _ => Err(format!(
             "unknown topic '{k}'. Use fx list for kinds, fx spec for topics or fx help COMMAND"
         )),
@@ -160,13 +170,17 @@ fn visual(k: &str) -> Value {
         "ink" => "pos=target dur=1.2s grid=96 wind=.2 turbulence=1",
         "field" => "pos=center expr=\"exp(-50*abs(r-.8*t))\" color=#39f accent=#aff",
         "sprite" => "path=\"sigil.png\" dissolve=0,1",
-        "mesh" => "path=jewel.glb pos=center radius=1 angle=0,180 pitch=15 rim=2 accent=#6ff count=120 speed=3",
+        "mesh" => {
+            "path=shard.obj pos=center radius=1 angle=0,180 pitch=15 rim=2 accent=#6ff count=120 speed=3"
+        }
         _ => "pos=center",
     };
     let kind = Kind::parse(k).unwrap();
-    let common = COMMON.split_whitespace()
+    let common = COMMON
+        .split_whitespace()
         .filter(|key| kind.unused_option(key).is_none())
-        .collect::<Vec<_>>().join(" ");
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut item = json!({"kind":k,"effect":desc,"keys":keys,"common":common,
         "example":format!("{k} fx1 {sample}"),"next":format!("fx spec {k}.KEY or fx spec visual")});
     let note = match k {
@@ -177,13 +191,27 @@ fn visual(k: &str) -> Value {
         "sparks" | "shards" | "dust" => {
             "spread is a cone half-angle in degrees, speed is world units per second. count 0..20000, bounce 0..1."
         }
-        "wave" | "seal" => "Defaults to pos=foot plane=ground. Also face (camera) or vertical (world XY).",
-        "ring" => "Defaults to pos=target plane=face (camera), even when moved to foot. Use plane=ground for a floor ring or vertical for world XY.",
-        "fire" | "smoke" => "Rises from pos (default foot). grid 32..256, wind -1..1, turbulence 0..3. See fx spec flow.",
-        "ink" => "Centered on pos (default target). grid 32..256, wind -1..1, turbulence 0..3. See fx spec flow.",
-        "field" => "fx spec math lists functions and variables. Scalar 0..1 controls coverage and blends color toward an optional accent. Above 1 amplifies it. plane=face (camera, default), ground (+X,+Z) or vertical (+X,+Y). bounds=xmin,ymin,xmax,ymax in -1..1, increasing. Clips without rescaling.",
-        "sprite" => "Still PNG relative to scene. radius is half the longest side. dissolve 0..1.",
-        "mesh" => "Local static GLB or geometry OBJ relative to scene. radius fits half the longest side. angle/pitch/roll animate Y/X/Z in degrees. rim 0..64, count 0..20000 surface sparks, both default 0. blend=over, stage masks only. Use mask=fx1 on a later effect. See fx asset-info PATH.",
+        "wave" | "seal" => {
+            "Defaults to pos=foot plane=ground. Also face (camera) or vertical (world XY)."
+        }
+        "ring" => {
+            "Defaults to pos=target plane=face (camera), even when moved to foot. Use plane=ground for a floor ring or vertical for world XY."
+        }
+        "fire" | "smoke" => {
+            "Rises from pos (default foot). grid 32..256, wind -1..1, turbulence 0..3. See fx spec flow."
+        }
+        "ink" => {
+            "Centered on pos (default target). grid 32..256, wind -1..1, turbulence 0..3. See fx spec flow."
+        }
+        "field" => {
+            "fx spec math lists functions and variables. Scalar 0..1 controls coverage and blends color toward an optional accent. Above 1 amplifies it. plane=face (camera, default), ground (+X,+Z) or vertical (+X,+Y). bounds=xmin,ymin,xmax,ymax in -1..1, increasing. Clips without rescaling."
+        }
+        "sprite" => {
+            "Still PNG relative to scene. radius is half the longest side. dissolve 0..1. Try fx frame shot.fx --transparent -o sigil.png"
+        }
+        "mesh" => {
+            "Local static GLB or geometry OBJ relative to scene. radius fits half the longest side. angle/pitch/roll animate Y/X/Z in degrees. rim 0..64, count 0..20000 surface sparks, both default 0. blend=over, stage masks only. Use mask=fx1 on a later effect. See fx help asset-info to create shard.obj."
+        }
         "warp" => "Distorts earlier layers. Use warp=-2..2 for strength. No tint.",
         _ => "",
     };
@@ -211,7 +239,7 @@ fn sound(k: &str) -> Value {
         "wind" => "Gusts and filtered broadband air",
         "glass" => "Brittle fracture and falling shards",
         "sample" => {
-            "Scene-relative mono/stereo WAV up to 384 kHz (8/16/24/32-bit PCM or float32). From trim_start (default 0) to the earliest of absolute trim_end (exclusive), trim_start + dur (default 600ms), or EOF. Varispeed multiplies speed by 2^(pitch/12)."
+            "Scene-relative mono/stereo WAV up to 384 kHz (8/16/24/32-bit PCM or float32). From trim_start (default 0) to the earliest of absolute trim_end (exclusive), trim_start + dur (default 600ms), or EOF. Varispeed multiplies speed by 2^(pitch/12). Try fx audio shot.fx -o foley.wav"
         }
         _ => unreachable!(),
     };
