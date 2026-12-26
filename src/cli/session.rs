@@ -119,7 +119,7 @@ impl Session {
         let durable = self.journal.is_some();
         match (verb, args) {
             ("help", []) => Ok(json!({
-                "read":"status | check [--ids] [--audio] | show [ID or ID.KEY,...] | spec [TOPIC ...] | list",
+                "read":"status | check [--ids] [--audio] | show [ID or ID.KEY,...] | spec groups | spec [-k] [TOPIC ...] | list",
                 "edit":"set ID.KEY=VALUE ... | checkpoint NAME | rollback NAME | undo | redo",
                 "preview":"frame -a hit -o shot.png | inspect -o DIR | compare -s ID.KEY=VALUE -o DIR",
                 "export":"sheet | render | sequence | atlas | audio. Use normal fx arguments, omitting the input file.",
@@ -127,7 +127,21 @@ impl Session {
                 "session":if durable {"refresh clears cached media. quit or EOF keeps edits in the journal."} else {"refresh clears cached media. quit or EOF drops unsaved edits."}
             })),
             ("list", []) => Ok(guide::list()),
-            ("spec", _) => guide::spec(args),
+            ("spec", _) => {
+                // Hot requests can borrow the existing tokens. Let clap handle
+                // reordered options, duplicate flags and malformed arguments.
+                let (topics, keys) = match args {
+                    [flag, rest @ ..] if matches!(flag.as_str(), "-k" | "--keys") => (rest, true),
+                    _ => (args, false),
+                };
+                if topics.iter().any(|t| t.starts_with('-')) {
+                    let query = args::Spec::try_parse_from(parts)
+                        .map_err(|e| e.to_string().trim().to_owned())?;
+                    guide::spec(&query.topics, query.keys)
+                } else {
+                    guide::spec(topics, keys)
+                }
+            }
             ("show", []) => Ok(json!({"source":shot.doc.text()})),
             ("show", [id]) => super::check::show(shot, id),
             ("status", []) => {

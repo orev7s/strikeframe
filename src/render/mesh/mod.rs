@@ -1,9 +1,11 @@
 //! Geometry pass and surface effects for local 3D assets.
 mod asset;
 mod raster;
+mod shadow;
 mod texture;
 pub(super) use asset::Cache;
 pub use asset::asset_info;
+pub(super) use shadow::Shadows;
 
 use super::*;
 use asset::{Model, Vertex};
@@ -226,6 +228,20 @@ fn sparks(c: &mut Canvas, model: &Model, clip: Option<usize>, b: &Brush<'_>) -> 
 pub(super) struct Geometry {
     heads: Vec<u32>,
     hits: Vec<Receiver>,
+    // Parallel to hits, allocated only for active studio lighting.
+    materials: Vec<MaterialHit>,
+    edges: Vec<(Receiver, Response)>,
+    rect: (usize, usize, usize, usize),
+}
+enum MaterialHit {
+    Plane(Response),
+    Edge { start: u32, end: u32 },
+}
+#[derive(Default, Clone, Copy)]
+pub(super) struct Response {
+    pub albedo: Vec3,
+    pub roughness: f32,
+    pub metallic: f32,
 }
 #[derive(Default, Clone, Copy)]
 pub(super) struct Receiver {
@@ -239,15 +255,32 @@ impl Geometry {
     pub(super) fn is_empty(&self) -> bool {
         self.heads.is_empty()
     }
-    pub(super) fn surfaces(&self, i: usize) -> impl Iterator<Item = &Receiver> {
+    pub(super) fn bounds(&self) -> (usize, usize, usize, usize) {
+        self.rect
+    }
+    fn indices(&self, i: usize) -> impl Iterator<Item = usize> {
         let mut head = self.heads.get(i).copied().unwrap_or(0);
         std::iter::from_fn(move || {
             if head == 0 {
                 return None;
             }
-            let receiver = &self.hits[head as usize - 1];
-            head = receiver.next;
-            Some(receiver)
+            let index = head as usize - 1;
+            head = self.hits[index].next;
+            Some(index)
+        })
+    }
+    pub(super) fn surfaces(&self, i: usize) -> impl Iterator<Item = &Receiver> {
+        self.indices(i).map(|k| &self.hits[k])
+    }
+    pub(super) fn studio(&self, i: usize) -> impl Iterator<Item = (&Receiver, &Response)> {
+        self.indices(i).flat_map(|k| {
+            let (single, edges) = match &self.materials[k] {
+                MaterialHit::Plane(response) => (Some((&self.hits[k], response)), 0..0),
+                MaterialHit::Edge { start, end } => (None, *start as usize..*end as usize),
+            };
+            single
+                .into_iter()
+                .chain(self.edges[edges].iter().map(|(r, m)| (r, m)))
         })
     }
     #[inline]

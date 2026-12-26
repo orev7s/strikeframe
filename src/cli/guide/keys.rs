@@ -186,6 +186,50 @@ fn controls(kind: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
+pub(super) fn is_kind(kind: &str) -> bool {
+    !controls(kind).is_empty()
+        || strike_sound::KINDS.contains(&kind)
+        || strikeframe::scene::VISUALS.iter().any(|v| v.0 == kind)
+}
+
+/// Names come from the same inventories as validation and leaf lookup. A bare
+/// fire is the visual, while sfx.fire explicitly chooses the sound.
+pub(super) fn names(path: &str) -> Option<String> {
+    if path == "visual" {
+        return Some(COMMON.to_owned());
+    }
+    if let Ok(kind) = Kind::parse(path) {
+        return Some(
+            kind.options()
+                .split_whitespace()
+                .chain(COMMON.split_whitespace())
+                .filter(|key| kind.unused_option(key).is_none())
+                .collect::<Vec<_>>()
+                .join(" "),
+        );
+    }
+    let sound = path.strip_prefix("sfx.").unwrap_or(path);
+    let is_sound = strike_sound::KINDS.contains(&sound);
+    let kind = if is_sound || path == "sound" {
+        "sfx"
+    } else {
+        path
+    };
+    let options = controls(kind);
+    (!options.is_empty()).then(|| {
+        options
+            .iter()
+            .map(|(key, _)| *key)
+            .filter(|key| !is_sound || sound == "sample" || !sample_only(key))
+            .collect::<Vec<_>>()
+            .join(" ")
+    })
+}
+
+fn sample_only(key: &str) -> bool {
+    matches!(key, "path" | "trim_start" | "trim_end")
+}
+
 // Identifiers are ASCII. Only suggest a unique repair, including transpositions.
 fn near(a: &str, b: &str) -> bool {
     let (a, b) = if a.len() <= b.len() {
@@ -261,7 +305,7 @@ pub(in crate::cli) fn lookup(query: &str) -> Result<String> {
         if !strike_sound::KINDS.contains(&name) {
             return Err(format!("unknown sound '{name}'. See fx spec sfx"));
         }
-        if name != "sample" && matches!(key, "path" | "trim_start" | "trim_end") {
+        if name != "sample" && sample_only(key) {
             return Err(format!("{query} is for sample only. See fx spec sample"));
         }
         kind = "sfx";
@@ -288,12 +332,17 @@ pub(in crate::cli) fn lookup(query: &str) -> Result<String> {
     {
         return Err(unknown(kind, key));
     }
+    if kind == "light"
+        && let Some(text) = super::light::detail(key)
+    {
+        return Ok(text);
+    }
     visual_key(kind, key)
 }
 
 // Read kind-dependent defaults from the same parser as the renderer. Compilation
 // doesn't open assets. Supply only the parameters required to construct a layer.
-fn defaults(kind: &str) -> Result<Layer> {
+pub(super) fn defaults(kind: &str) -> Result<Layer> {
     let required = match kind {
         "field" => "expr=1",
         "mesh" => "path=model.obj",
@@ -325,6 +374,9 @@ fn visual_key(kind: &str, key: &str) -> Result<String> {
         }
         "accent" => "Secondary tint, #RGB or #RRGGBB. Sprite uses it on dissolve edges.",
         "seed" => "Unsigned 64-bit integer. Derived from scene seed and layer ID by default.",
+        "power" if kind == "mesh" => {
+            "Base shading 0..64, default 1. Accepts curves. At zero, visible surfaces still receive studio lighting."
+        }
         "power" => "Brightness or distortion 0..64, default 1. Accepts curves.",
         "opacity" => "Opacity 0..1, default 1. Fades multiply it. Accepts curves.",
         "radius" => "Extent or scale 0..64, in world units for radial shapes. Accepts curves.",

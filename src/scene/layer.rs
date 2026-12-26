@@ -1,5 +1,5 @@
 use super::values::{Track, bounded, color, point, uint};
-use super::{Result, Row};
+use super::{LightType, Result, Row, StudioLight};
 use glam::Vec3;
 use std::collections::HashMap;
 use strike_field::Program;
@@ -42,7 +42,7 @@ visuals! {
     Field:"field","Bounded mathematical shader, x and y in -1..1","expr plane bounds";
     Sprite:"sprite","PNG image billboard with tint and optional dissolve","path dissolve";
     Mesh:"mesh","Depth-tested GLB with rigid animation or OBJ with surface sparks","path clip rate pitch roll rim count speed gravity width";
-    Light:"light","Point light affecting the stage and imported meshes","";
+    Light:"light","Contact spill or a point, spot, sun or area light on real surfaces","type to aim_x aim_y aim_z range falloff size cone feather kelvin diffuse specular shadow softness";
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -79,6 +79,8 @@ fn field_bounds(s: &str) -> Result<[f32; 4]> {
 pub struct Layer {
     pub id: String,
     pub kind: Kind,
+    /// None preserves the original contact-light envelope and shading path.
+    pub light: Option<Box<StudioLight>>,
     pub start: f32,
     pub duration: f32,
     pub fps: u32,
@@ -139,7 +141,7 @@ impl Kind {
             (Fire | Smoke | Ink | Light, "accent") => Some("use color for the tint"),
             (Warp, "accent") => Some("warp refracts existing colors"),
             (Ring, "angle") => Some("use plane to orient a circular ring"),
-            (Halo | Light | Warp, "angle") => Some("this effect is radially symmetric"),
+            (Halo | Warp, "angle") => Some("this effect is radially symmetric"),
             _ => None,
         }
     }
@@ -175,10 +177,18 @@ impl Layer {
                 return Err(format!("{} does not support {key} ({reason})", row.kind));
             }
         }
+        let light = if kind == Light {
+            StudioLight::parse(row)?
+        } else {
+            None
+        };
+        let sun = light.as_ref().is_some_and(|s| s.kind == LightType::Sun);
         let arc = matches!(kind, Slash | Trail | Beam | Bolt);
         let ground = matches!(kind, Cracks | Wave | Seal | Fire | Smoke);
         let from = if arc {
             "actor"
+        } else if light.is_some() {
+            "2,4,2"
         } else if kind == Mesh {
             "center"
         } else if ground {
@@ -199,6 +209,7 @@ impl Layer {
             return Err("direction must be nonzero".into());
         }
         let default = match kind {
+            Light if light.is_some() => "ffffff",
             Fire | Field | Sprite | Mesh => "ffffff",
             Smoke => "9da6b3",
             Ink => "411778",
@@ -321,6 +332,10 @@ impl Layer {
         for key in ["x", "y", "z"] {
             offsets.push(Track::from(row, key, 0., -256., 256.)?);
         }
+        let offset = offsets.try_into().unwrap();
+        if let Some(s) = &light {
+            s.validate_aim(row, pos, to, &offset)?;
+        }
         let speed = match kind {
             Sparks => 9.,
             Shards => 5.4,
@@ -350,6 +365,7 @@ impl Layer {
         Ok(Self {
             id: row.id.clone(),
             kind,
+            light,
             start,
             duration,
             fps,
@@ -375,11 +391,15 @@ impl Layer {
             width: Track::from(row, "width", width, 0., 12.)?,
             power: Track::from(row, "power", 1., 0., 64.)?,
             opacity: Track::from(row, "opacity", 1., 0., 1.)?,
-            angle: Track::from(row, "angle", 0., -36000., 36000.)?,
+            angle: if sun {
+                Track::from(row, "angle", 0.53, 0., 45.)?
+            } else {
+                Track::from(row, "angle", 0., -36000., 36000.)?
+            },
             pitch: Track::from(row, "pitch", 0., -36000., 36000.)?,
             roll: Track::from(row, "roll", 0., -36000., 36000.)?,
             rim: Track::from(row, "rim", 0., 0., 64.)?,
-            offset: offsets.try_into().unwrap(),
+            offset,
             count,
             bend: row.val(
                 "bend",
@@ -473,6 +493,7 @@ impl Layer {
         self.start
             + self.duration
                 * match self.kind {
+                    Light if self.light.is_some() => 0.5,
                     Flash | Light => 0.06,
                     Slash | Trail | Beam | Bolt => self.sweep.min(0.99),
                     Wave | Sparks | Rays | Shards | Cracks => 0.22,

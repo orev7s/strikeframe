@@ -46,8 +46,17 @@ pub fn run() -> ExitCode {
     if argv.get(1).is_some_and(|s| s == "project") {
         project::protect_tuples(&mut argv[2..]);
     }
-    let cli = match Cli::try_parse_from(argv) {
-        Ok(cli) => cli,
+    // A focused lookup only needs the spec parser. Preserve the executable
+    // name in clap's help and errors, even if the binary has been renamed.
+    let parsed = if argv.get(1).is_some_and(|s| s == "spec") {
+        argv[0].push(" spec");
+        argv.remove(1);
+        args::Spec::try_parse_from(argv).map(Command::Spec)
+    } else {
+        Cli::try_parse_from(argv).map(|cli| cli.command)
+    };
+    let command = match parsed {
+        Ok(command) => command,
         Err(e) if !e.use_stderr() => {
             let _ = e.print();
             return ExitCode::SUCCESS;
@@ -62,7 +71,7 @@ pub fn run() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let result = match cli.command {
+    let result = match command {
         Command::Batch(cmd) => cmd.run(),
         Command::Session {
             file,
@@ -78,7 +87,7 @@ pub fn run() -> ExitCode {
                 .map_err(|e| e.to_string())
         }),
         cmd => {
-            let spec = matches!(cmd, Command::Spec { .. });
+            let spec = matches!(cmd, Command::Spec(_));
             match dispatch(cmd) {
                 Ok(reply) if spec && reply.get("error").is_some() => {
                     let _ = respond(&mut io::stderr().lock(), reply);
@@ -132,7 +141,7 @@ fn dispatch(command: Command) -> Result<Value> {
     match command {
         Command::Pass(pass) => pass.run(),
         Command::List => Ok(guide::list()),
-        Command::Spec { topics } => guide::spec(&topics),
+        Command::Spec(query) => guide::spec(&query.topics, query.keys),
         Command::Project(query) => query.run(),
         Command::AssetInfo { path } => strikeframe::render::asset_info(&path),
         Command::Assemble(assembly) => assembly.run(),

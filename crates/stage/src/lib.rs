@@ -11,6 +11,14 @@ use rig::{Capsule, Hit};
 pub const ACTOR: [f32; 3] = [1.7, 0.0, 0.0];
 /// Foot anchor for the gray target.
 pub const TARGET: [f32; 3] = [-1.7, 0.0, 0.0];
+/// Radius of both end caps and the cylinder between them.
+pub const CAPSULE_RADIUS: f32 = rig::RADIUS;
+
+/// Test a shadow segment against the six beveled parts, relative to a foot
+/// anchor. The segment runs from `origin` to `origin + limit * ray`.
+pub fn blocks_occlude(origin: Vec3, ray: Vec3, limit: f32) -> bool {
+    rig::blocks_occlude(origin, ray, limit)
+}
 
 const KEY: Vec3 = vec3(0.77, 1.0, 0.46);
 

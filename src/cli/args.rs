@@ -9,7 +9,7 @@ First shot
   fx inspect shot.fx --size 360x240 -o review
 Open review/sheet.png and play review/mix.wav. See review/report.json.
 
-Find controls, try with -s, save with patch
+Try with -s, save with patch
   fx check shot.fx --ids --audio
   fx check shot.fx --show blade.width,knock.gain_db
   fx frame shot.fx -s hit.at=550ms -a hit+2f -o later.png
@@ -23,7 +23,7 @@ Twelve shots, one board. Review each preview before approval.
   fx batch audition studio -o listen
 Play listen/audition.wav before accepting the two picks.
   fx batch approve studio finish
-After interruption use fx batch resume studio.
+Resume with fx batch resume studio.
 
 Restartable render (POSIX shell)
   fx run - -o cuts --manual <<'PLAN'
@@ -33,7 +33,7 @@ render -o clip.avi
 PLAN
   fx status cuts
   fx approve cuts cut
---manual exits after each pass for review. Omit to run unattended.
+--manual stops after each pass. Omit to run unattended.
 Pause with fx stop cuts. Continue with fx resume cuts.
 
 In-memory edits    fx session shot.fx
@@ -43,7 +43,8 @@ One command per line, one JSON reply. Save with write -o take.fx.
 
 fx help COMMAND    options and examples       fx --version
 fx list            presets and kinds          fx spec   scene syntax
-fx spec slash      example and settings       fx spec slash.width,sfx.pitch
+fx spec groups     focused settings           fx spec light.spot,sfx.eq
+fx spec -k mesh    keys only                  fx spec slash.width,sfx.pitch
 fx project         stage pixels               fx asset-info   GLB, OBJ
 fx import          movie, PNG or WAV          fx assemble   one timeline
 Export             sheet  audio  render  sequence  atlas  layers (EXR)
@@ -70,14 +71,7 @@ pub(super) enum Command {
     /// Discover built-in presets, visual effects and sounds
     #[command(after_help = "Examples\n  fx list\n  fx new strike -o shot.fx\n  fx spec sparks")]
     List,
-    /// Get the .fx syntax or details about a kind, e.g. slash or sfx
-    #[command(
-        after_help = "Examples\n  fx spec\n  fx spec field,math\n  fx spec slash.width,bolt.sweep\n  fx spec scene.fps sfx.pitch sfx.fire\n\nGroup topics with spaces or commas. A bad topic fails the group. Read\npartial on stderr for valid answers. Retry only the missing terms.\nUse fx list for kinds and fx check FILE --show ID.KEY,ID.KEY for shot values."
-    )]
-    Spec {
-        /// Language topics, kinds or KIND.KEY settings
-        topics: Vec<String>,
-    },
+    Spec(Spec),
     /// Map stage points to pixels and frame fractions, or back to world positions
     #[command(after_help = super::project::HELP)]
     Project(super::project::Project),
@@ -85,7 +79,9 @@ pub(super) enum Command {
     #[command(
         after_help = "Example (POSIX shell)\n  printf '%s\\n' 'v -1 0 0' 'v 1 0 0' 'v 0 2 0' 'f 1 2 3' > shard.obj\n  fx asset-info shard.obj\n  fx spec mesh"
     )]
-    AssetInfo { path: PathBuf },
+    AssetInfo {
+        path: PathBuf,
+    },
     /// Collect local scenes and presets on one editable, portable timeline
     #[command(after_help = super::assembly::HELP)]
     Assemble(super::assembly::Assemble),
@@ -140,6 +136,30 @@ pub(super) enum Command {
         #[arg(long, value_name = "DIR")]
         resume: Option<PathBuf>,
     },
+}
+
+/// Get the .fx syntax, setting groups or individual controls
+#[derive(Parser)]
+#[command(
+    name = "spec",
+    after_help = "Examples
+  fx spec
+  fx spec groups
+  fx spec -k light.area,mesh.motion,sfx.eq
+  fx spec light.spot,light.shadows render.sampling
+  fx spec slash.width,sfx.fire,light.cone,batch.run.jobs
+
+Group topics with spaces or commas. A bad topic fails the group. Read
+partial on stderr for valid answers. Retry only the missing terms.
+With -k, common lists shared names once per family. Each topic adds its own.
+Use fx list for kinds and fx check FILE --show ID.KEY,ID.KEY for shot values."
+)]
+pub(super) struct Spec {
+    /// List names only. Omit topics for the group index
+    #[arg(short, long)]
+    pub keys: bool,
+    /// Language topics, kinds, KIND.GROUP, KIND.KEY or COMMAND.FLAG
+    pub topics: Vec<String>,
 }
 
 #[derive(Args)]

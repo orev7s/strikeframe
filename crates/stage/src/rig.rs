@@ -108,15 +108,32 @@ pub(super) fn block_space(p: Vec3) -> Vec3 {
 pub(super) fn cast_blocks(origin: Vec3, ray: Vec3) -> Option<Hit> {
     let eye = block_space(origin);
     let dir = block_space(ray);
+    let (nearest, normal) = blocks::<false>(eye, dir, f32::INFINITY)?;
+    Some(Hit {
+        depth: nearest,
+        normal: block_space(normal),
+        point: origin + nearest * ray,
+        ao: joint_visibility(eye + nearest * dir, normal),
+    })
+}
+
+pub(super) fn blocks_occlude(origin: Vec3, ray: Vec3, limit: f32) -> bool {
+    blocks::<true>(block_space(origin), block_space(ray), limit).is_some()
+}
+
+fn blocks<const SHADOW: bool>(eye: Vec3, dir: Vec3, limit: f32) -> Option<(f32, Vec3)> {
     let inv = dir.recip();
     let step = dir.length_recip();
-    let mut nearest = f32::INFINITY;
+    let mut nearest = limit;
     let mut normal = Vec3::ZERO;
     for b in &PARTS {
         let center = b.center - eye;
         let a = (center - b.half) * inv;
         let c = (center + b.half) * inv;
         let mut t = a.min(c).max_element();
+        if SHADOW {
+            t = t.max(0.);
+        }
         let far = a.max(c).min_element().min(nearest);
         if t > far {
             continue;
@@ -128,6 +145,9 @@ pub(super) fn cast_blocks(origin: Vec3, ray: Vec3) -> Option<Hit> {
             let q = p - p.clamp(-inner, inner);
             let d = q.length() - b.bevel;
             if d < 0.00004 {
+                if SHADOW {
+                    return Some((t, Vec3::ZERO));
+                }
                 nearest = t;
                 normal = q.normalize();
                 break;
@@ -138,12 +158,7 @@ pub(super) fn cast_blocks(origin: Vec3, ray: Vec3) -> Option<Hit> {
             }
         }
     }
-    nearest.is_finite().then(|| Hit {
-        depth: nearest,
-        normal: block_space(normal),
-        point: origin + nearest * ray,
-        ao: joint_visibility(eye + nearest * dir, normal),
-    })
+    (nearest < limit).then_some((nearest, normal))
 }
 
 // Approximate local occlusion from adjacent limbs at two distances along the normal.

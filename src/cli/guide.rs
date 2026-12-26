@@ -1,5 +1,8 @@
 //! In-binary reference, with option names sourced from the scene compiler.
+mod commands;
+mod groups;
 mod keys;
+mod light;
 pub(super) use keys::{diagnostic, lookup};
 use serde_json::{Value, json};
 use strikeframe::scene::{COMMON, Kind, Result, VISUALS};
@@ -20,14 +23,17 @@ pub(super) fn list() -> Value {
         "next":["fx new PRESET -o shot.fx","fx spec KIND"]})
 }
 
-pub(super) fn spec(args: &[String]) -> Result<Value> {
+pub(super) fn spec(args: &[String], names: bool) -> Result<Value> {
+    if names && args.is_empty() {
+        return Ok(groups::index());
+    }
     if args.is_empty() {
         return Ok(json!({
             "format":"UTF-8 .fx, one statement per line. Quote spaces. Use // for comments. IDs are unique.",
             "example":["scene \"First cut\" dur=1.5s fps=60","mark hit 500ms","slash blade at=hit-168ms dur=400ms color=#ff163c","flash spark at=hit","sfx knock impact at=hit gain_db=-5"],
             "time":"Seconds, s, ms, f, hit+2f or end-1f. Link image and sound to one mark.",
             "topics":"scene mark point let visual curves mask field math flow mesh plate sfx sample samples",
-            "learn":"fx list for kinds. Group topics or keys with fx spec slash,impact,scene.fps. Use fx help COMMAND for options."
+            "learn":"fx list for kinds. fx spec groups for topics. fx spec -k mesh.motion,sfx.eq for keys. fx spec slash.width,render.samples for details."
         }));
     }
     if args.len() > 1 || args[0].contains(',') {
@@ -38,10 +44,13 @@ pub(super) fn spec(args: &[String]) -> Result<Value> {
             if !seen.insert(name) {
                 continue;
             }
-            match topic(name) {
+            match topic(name, names) {
                 Ok(answer) => topics[name] = answer,
                 Err(message) => errors.push(message),
             }
+        }
+        if names {
+            groups::share(&mut topics);
         }
         if let Some(first) = errors.first() {
             // One structured diagnostic for the session stream or CLI stderr.
@@ -54,7 +63,7 @@ pub(super) fn spec(args: &[String]) -> Result<Value> {
         return Ok(topics);
     }
     let k = args[0].trim();
-    let answer = topic(k)?;
+    let answer = topic(k, names)?;
     Ok(if answer.is_string() {
         json!({k:answer})
     } else {
@@ -62,7 +71,35 @@ pub(super) fn spec(args: &[String]) -> Result<Value> {
     })
 }
 
-fn topic(k: &str) -> Result<Value> {
+fn topic(k: &str, names: bool) -> Result<Value> {
+    if k == "groups" {
+        return Ok(groups::index());
+    }
+    if let Some(answer) = groups::query(k, names) {
+        return answer;
+    }
+    if names && let Some(answer) = keys::names(k) {
+        return Ok(Value::String(answer));
+    }
+    // Language lookups are the hot path. They don't need a command tree.
+    let root = k.split('.').next().unwrap_or(k);
+    if !keys::is_kind(root)
+        && let Some(command) = commands::query(k, names)
+    {
+        return command;
+    }
+    let detail = reference(k)?;
+    if names {
+        let names = match &detail {
+            Value::Object(fields) => fields.keys().cloned().collect::<Vec<_>>().join(" "),
+            _ => k.rsplit('.').next().unwrap_or(k).to_owned(),
+        };
+        return Ok(Value::String(names));
+    }
+    Ok(detail)
+}
+
+fn reference(k: &str) -> Result<Value> {
     match k {
         "" => Err("empty spec topic. Try fx spec slash.width,bolt.sweep".into()),
         "scene" => Ok(json!({
@@ -89,15 +126,15 @@ fn topic(k: &str) -> Result<Value> {
             "example":["let weight 1.4","sparks embers force=$weight","sfx thud impact force=$weight"],"edit":"-s weight.value=1.1"
         })),
         "curves" | "curve" => Ok(json!({
-            "parameters":"power opacity radius angle x y z width dissolve pitch roll rim (when supported)",
-            "time":"0..1 across layer duration. Up to 128 equally spaced values or increasing time:value keys. Prefix ~ for smoothstep per segment. Endpoints hold.",
+            "parameters":"power opacity radius angle x y z width dissolve pitch roll rim (when supported). See fx spec curves.light,curves.plate.",
+            "time":"0..1 across layer duration. Up to 128 equally spaced values or increasing time:value keys. Linear by default. Prefix ~ for smoothstep per segment. Endpoints hold.",
             "sfx":"pan gain_db width follow dry playback after trims, speed and WAV pitch. Reverse flips sound only. Echo and reverb tails hold the last value.",
             "sound_example":"sfx arc charge dur=800ms pan=~-.8,.7 gain_db=-3,-6 width=1.4,.1",
             "example":"orb pulse dur=1s radius=~0:.05,.62:1.3,1:0 opacity=0,1,1,0 y=0,1.2"
         })),
         "visual" => Ok(json!({
             "syntax":"KIND ID at=TIME dur=LENGTH key=value ...","common":COMMON,
-            "position":"pos or from takes a point or x,y,z. x y z offset both endpoints. World units, Y up. angle in degrees. Positive bias pulls forward for occlusion.",
+            "position":"pos or from takes a point or x,y,z. x y z offset both endpoints except independent light.aim. World units, Y up. angle in degrees. Positive bias pulls forward for occlusion.",
             "color":"#RGB or #RRGGBB. power 0..64, opacity 0..1, spill 0..32, force 0..4.",
             "mix":"blend=add|over|screen|multiply. Mesh geometry first, other effects in source order.",
             "timing":"at defaults to 0. fade_in and fade_out take durations. mute=true disables the layer.",
@@ -139,7 +176,7 @@ fn topic(k: &str) -> Result<Value> {
             "limits":"4096 px/axis, 9 MP, 64 MiB per PNG. Up to 4096 frames and 4 GiB total. first+frames <= 100000."
         })),
         "sfx" | "sound" => Ok(json!({
-            "syntax":"sfx ID KIND at=0 dur=600ms key=value ...","kinds":strike_sound::KINDS,"detail":"fx spec sfx.KIND, e.g. fx spec sfx.fire",
+            "syntax":"sfx ID KIND at=0 dur=600ms key=value ...","kinds":strike_sound::KINDS,"detail":"fx spec sfx.fire or fx spec sfx.eq,sfx.space,sfx.dynamics",
             "source":"seed, force=0..4 (0 mutes, 1 neutral, higher adds weight), mute, reverse, speed=.125..8, pitch=-36..36 semitones, fade_in and fade_out in playback time",
             "mix":"gain_db=-96..24, pan=-1 left to 1 right, width=0 mono to 2 wide (1 original). All three take curves over dry playback. See fx spec curves or fx spec sfx.pan.",
             "eq":"highpass_hz lowpass_hz (10..22000), mid_hz (40..16000), bass_db mid_db treble_db (-18..18)",
@@ -173,7 +210,8 @@ fn visual(k: &str) -> Value {
         "sparks" | "shards" | "dust" => "pos=target count=48 speed=7 direction=-1,1,0 spread=80",
         "vortex" => "pos=center radius=1.4 count=120 speed=2",
         "flash" => "pos=target dur=110ms radius=1.1 count=6",
-        "halo" | "light" => "pos=target dur=460ms radius=2 power=0,1,0 color=#f35",
+        "halo" => "pos=target dur=460ms radius=2 power=0,1,0 color=#f35",
+        "light" => "type=spot pos=2,4,2 to=target cone=50 feather=.25 power=2",
         "rays" => "count=48 spread=135 angle=30 radius=3",
         "wave" | "seal" | "ring" => "plane=ground pos=foot radius=2.4 width=.04",
         "orb" | "portal" => "pos=center radius=~.1,1.2,.1 speed=2",
@@ -196,6 +234,11 @@ fn visual(k: &str) -> Value {
     let mut item = json!({"kind":k,"effect":desc,"keys":keys,"common":common,
         "example":format!("{k} fx1 {sample}"),"next":format!("fx spec {k}.KEY or fx spec visual")});
     let note = match k {
+        "light" => {
+            item["next"] =
+                json!("fx spec light.spot,light.aim,light.shadows or fx spec -k light.area");
+            "Choose type=point|spot|area|sun to illuminate surfaces. Omit type for a fading legacy flash. radius and bias are legacy only. angle is sun only."
+        }
         "slash" | "trail" | "beam" | "bolt" => {
             item["note"] = json!(keys::sweep(k));
             ""

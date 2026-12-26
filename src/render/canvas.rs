@@ -4,6 +4,24 @@ pub(super) enum Mask<'a> {
     Layer(Rc<Vec<f32>>),
 }
 impl Mask<'_> {
+    pub fn borrow(&self) -> MaskRef<'_> {
+        match self {
+            Self::Layer(v) => MaskRef::Layer(v),
+            Self::Surface { ids, id } => MaskRef::Surface { ids, id: *id },
+        }
+    }
+    #[inline]
+    pub fn value(&self, i: usize) -> f32 {
+        self.borrow().value(i)
+    }
+}
+
+pub(super) enum MaskRef<'a> {
+    Surface { ids: &'a [u8], id: u8 },
+    Layer(&'a [f32]),
+}
+impl MaskRef<'_> {
+    #[inline]
     pub fn value(&self, i: usize) -> f32 {
         match self {
             Self::Layer(values) => values[i],
@@ -20,6 +38,8 @@ pub(super) struct Canvas<'a> {
     pub cam: &'a Camera,
     pub stage: Option<&'a Stage>,
     pub geometry: mesh::Geometry,
+    pub studio: bool,
+    pub shadows: Option<mesh::Shadows>,
     pub pix: Vec<Vec4>,
     pub blend: Blend,
     pub opacity: f32,
@@ -39,6 +59,8 @@ impl<'a> Canvas<'a> {
             cam: &plate.cam,
             stage: plate.stage.as_ref(),
             geometry: mesh::Geometry::default(),
+            studio: false,
+            shadows: None,
             pix: plate.colors.clone(),
             blend: Blend::Add,
             opacity: 1.,
@@ -54,6 +76,14 @@ impl<'a> Canvas<'a> {
     #[inline(always)]
     pub fn project(&self, p: Vec3) -> Vec3 {
         Vec3::from_array(self.cam.project(p.to_array()))
+    }
+    /// Recover the eye from two projections without duplicating stage framing.
+    pub fn eye(&self) -> Vec3 {
+        let forward = Vec3::from(self.cam.forward());
+        let p = self.project(Vec3::ZERO);
+        let offset = (p - self.project(p.z * forward)) * 2. / self.ppu(p.z);
+        -(p.z * forward + offset.x * Vec3::from(self.cam.right())
+            - offset.y * Vec3::from(self.cam.up()))
     }
     #[inline(always)]
     pub fn ppu(&self, z: f32) -> f32 {

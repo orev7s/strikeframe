@@ -1,6 +1,7 @@
 //! CPU renderer. The only clock is the supplied timestamp.
 mod canvas;
 mod hdr;
+mod lighting;
 pub use hdr::{HdrFrame, HdrRenderer};
 mod mesh;
 pub use mesh::asset_info;
@@ -441,7 +442,11 @@ fn draw(scene: &Scene, plate: &Plate, res: &mut Resources, time: f32) -> Result<
     let mut c = Canvas::new(plate);
     let mut masks = HashMap::<&str, Rc<Vec<f32>>>::new();
     let mut last_use = HashMap::new();
+    let mut rig = lighting::Rig::default();
     for (i, l) in scene.layers.iter().enumerate() {
+        if let Some(light) = &l.light {
+            rig.prepare(i, l, light, time, c.ppu(1.))?;
+        }
         if let Some(name) = &l.mask
             && l.visible
             && time >= l.start
@@ -451,6 +456,7 @@ fn draw(scene: &Scene, plate: &Plate, res: &mut Resources, time: f32) -> Result<
             last_use.insert(name.trim_start_matches('!'), i);
         }
     }
+    rig.bind(&mut c, plate.bg);
     mesh::geometry(
         &mut c,
         plate,
@@ -507,6 +513,7 @@ fn draw(scene: &Scene, plate: &Plate, res: &mut Resources, time: f32) -> Result<
             Slash | Trail | Beam => paths::ribbon(&mut c, &b),
             Bolt | Cracks => paths::lightning(&mut c, &b),
             Sparks | Dust | Shards | Vortex => particles::spray(&mut c, &b),
+            Light if l.light.is_some() => rig.draw(&mut c, idx, &l.id)?,
             Flash | Halo | Rays | Wave | Ring | Seal | Light => surfaces::geometry(&mut c, &b),
             Orb | Portal | Warp => surfaces::plasma(&mut c, &b),
             Fire | Smoke | Ink | Sprite | Field => volumes::paint(&mut c, &b, res, &scene.base)?,

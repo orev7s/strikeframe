@@ -1,11 +1,13 @@
 //! Compact authoring language, strict validation and named time anchors.
 mod layer;
+mod light;
 mod plate;
 mod source;
 mod values;
 
 use glam::Vec3;
 pub use layer::{Blend, COMMON, Kind, Layer, Plane, VISUALS};
+pub use light::{LightType, StudioLight};
 pub(crate) use plate::MAX_PNG_BYTES;
 pub use plate::{MAX_PLATE_BYTES, MAX_PLATE_FRAMES, Plate};
 use serde_json::{Value, json};

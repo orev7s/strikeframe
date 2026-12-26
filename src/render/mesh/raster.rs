@@ -5,6 +5,8 @@ use asset::Material;
 
 const TILE: usize = 32;
 const NEAR: f32 = 0.05;
+const MAX_HITS: usize = 9_000_000;
+const MAX_EDGE_SAMPLES: usize = 2_000_000;
 const SAMPLES: [Vec2; 4] = [
     vec2(0.375, 0.125),
     vec2(0.875, 0.375),
@@ -25,6 +27,71 @@ struct Hit {
     rgb: Vec3,
     n: Vec3,
     p: Vec3,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Sample {
+    material: Response,
+    plane: Vec3,
+}
+
+// Stop the last Vec doubling at the admission limit. In particular, a 9 MP
+// surface must not reserve space for nearly 17 million elements.
+fn push_bounded<T>(values: &mut Vec<T>, value: T, limit: usize) {
+    debug_assert!(values.len() < limit);
+    if values.len() == values.capacity() && values.len() > limit / 2 {
+        values.reserve_exact(limit - values.len());
+    }
+    values.push(value);
+}
+
+// Resolving positions across a crease can place the receiver *inside* a
+// closed surface. Only split pixels whose average leaves a contributing
+// triangle's plane. Keep the original surface list intact for legacy paths.
+fn material_hit(
+    receiver: &Receiver,
+    samples: &[Sample; 4],
+    hits: &[Hit; 4],
+    weights: [f32; 4],
+    edges: &mut Vec<(Receiver, Response)>,
+) -> Result<MaterialHit> {
+    let split = (0..4)
+        .any(|j| weights[j] > 0. && samples[j].plane.dot(hits[j].p - receiver.p).abs() > 0.00004);
+    if split {
+        let start = edges.len() as u32;
+        for (j, w) in weights.into_iter().enumerate() {
+            if w > 0. {
+                if edges.len() >= MAX_EDGE_SAMPLES {
+                    return Err("mesh exceeds 2 million non-coplanar lighting samples. Reduce frame size or simplify geometry".into());
+                }
+                let hit = hits[j];
+                let subpixel = Receiver {
+                    p: hit.p,
+                    n: hit.n,
+                    z: hit.depth,
+                    coverage: w,
+                    next: 0,
+                };
+                push_bounded(edges, (subpixel, samples[j].material), MAX_EDGE_SAMPLES);
+            }
+        }
+        return Ok(MaterialHit::Edge {
+            start,
+            end: edges.len() as u32,
+        });
+    }
+    let mut avg = Response::default();
+    for (sample, w) in samples.iter().zip(weights) {
+        if w > 0. {
+            avg.albedo += sample.material.albedo * w;
+            avg.roughness += sample.material.roughness * w;
+            avg.metallic += sample.material.metallic * w;
+        }
+    }
+    avg.albedo /= receiver.coverage;
+    avg.roughness /= receiver.coverage;
+    avg.metallic /= receiver.coverage;
+    Ok(MaterialHit::Plane(avg))
 }
 
 fn clip(c: &Canvas, vertices: [Vertex; 3]) -> ([Vertex; 4], usize) {
@@ -54,7 +121,7 @@ fn clip(c: &Canvas, vertices: [Vertex; 3]) -> ([Vertex; 4], usize) {
     (out, k)
 }
 
-fn project(c: &Canvas, objects: &[Instance]) -> Result<(Vec<Triangle>, Vec<Vec<u32>>)> {
+fn project(c: &mut Canvas, objects: &[Instance]) -> Result<(Vec<Triangle>, Vec<Vec<u32>>)> {
     let cols = c.w.div_ceil(TILE);
     let mut bins = vec![Vec::new(); cols * c.h.div_ceil(TILE)];
     let mut triangles = Vec::new();
@@ -66,9 +133,19 @@ fn project(c: &Canvas, objects: &[Instance]) -> Result<(Vec<Triangle>, Vec<Vec<u
             .motion
             .frame(obj.clip, seconds, tolerance)
             .map_err(|e| format!("{}: {e}", obj.brush.l.id))?;
+        let mut caster = c
+            .shadows
+            .as_ref()
+            .map(|_| Vec::with_capacity(obj.model.faces.len()));
         for (i, face) in obj.model.faces.iter().enumerate() {
             let corners = frame.corners(i, face.corners)?;
-            let (vertices, n) = clip(c, corners.map(|v| obj.pose.transform(v)));
+            let posed = corners.map(|v| obj.pose.transform(v));
+            // Camera masks, backface culling, clipping and depth tests affect
+            // raster visibility only. Off-camera blockers still cast shadows.
+            if let Some(faces) = &mut caster {
+                faces.push(posed.map(|v| v.p));
+            }
+            let (vertices, n) = clip(c, posed);
             for k in 2..n {
                 let mut verts = [vertices[0], vertices[k - 1], vertices[k]];
                 let mut screen = verts.map(|v| c.project(v.p));
@@ -125,6 +202,9 @@ fn project(c: &Canvas, objects: &[Instance]) -> Result<(Vec<Triangle>, Vec<Vec<u
                 });
             }
         }
+        if let (Some(shadows), Some(faces)) = (&mut c.shadows, caster) {
+            shadows.push(faces, obj.opacity);
+        }
     }
     Ok((triangles, bins))
 }
@@ -162,13 +242,14 @@ fn shade(mat: Material, b: &Brush, base: Vec3, n: Vec3, view: Vec3) -> Vec3 {
         + b.accent * (grazing * b.l.rim.at(b.t))
 }
 
-fn raster(
+fn raster<const STUDIO: bool>(
     c: &Canvas,
     eye: Vec3,
     origin: (usize, usize),
     obj: &Instance,
     tri: &Triangle,
     hits: &mut [[Hit; 4]],
+    materials: &mut [[Sample; 4]],
 ) {
     let (x0, y0, x1, y1) = tri.bounds;
     let (ox, oy) = origin;
@@ -178,6 +259,7 @@ fn raster(
     let edges = [(b, d), (d, a), (a, b)];
     let top_left = edges.map(|(u, v)| v.y < u.y || (u.y == v.y && v.x > u.x));
     let [v0, v1, v2] = tri.verts;
+    let plane = (v1.p - v0.p).cross(v2.p - v0.p).normalize_or_zero();
     let mat = obj.model.materials[tri.material];
     let texture = mat.texture.map(|t| {
         // Derivatives of the three unnormalized perspective weights. Only
@@ -202,8 +284,9 @@ fn raster(
                     continue;
                 }
             }
-            let pixel = &mut hits[(y - oy) * TILE + (x - ox)];
-            for (hit, sample) in pixel.iter_mut().zip(SAMPLES) {
+            let cell = (y - oy) * TILE + (x - ox);
+            let pixel = &mut hits[cell];
+            for (j, (hit, sample)) in pixel.iter_mut().zip(SAMPLES).enumerate() {
                 let p = (vec2(x as f32, y as f32) + sample).as_dvec2();
                 let e = edges.map(|(u, v)| (v - u).perp_dot(p - u));
                 if (0..3).any(|k| e[k] < 0. || (e[k] == 0. && !top_left[k])) {
@@ -234,6 +317,16 @@ fn raster(
                     });
                     color *= sampler.sample(image, uv, gradients);
                 }
+                if STUDIO {
+                    materials[cell][j] = Sample {
+                        material: Response {
+                            albedo: color * mat.base * obj.brush.l.tint,
+                            roughness: mat.roughness,
+                            metallic: mat.metallic,
+                        },
+                        plane,
+                    };
+                }
                 let radiance = shade(mat, &obj.brush, color, n, (eye - pos).normalize_or_zero());
                 *hit = Hit {
                     depth,
@@ -247,19 +340,28 @@ fn raster(
 }
 
 pub(super) fn draw(c: &mut Canvas, objects: &mut [Instance]) -> Result<()> {
+    if c.studio {
+        resolve::<true>(c, objects)
+    } else {
+        resolve::<false>(c, objects)
+    }
+}
+
+fn resolve<const STUDIO: bool>(c: &mut Canvas, objects: &mut [Instance]) -> Result<()> {
     let (triangles, bins) = project(c, objects)?;
     if triangles.is_empty() {
         return Ok(());
     }
     c.geometry.heads = vec![0; c.w * c.h];
     let cols = c.w.div_ceil(TILE);
-    // Recover the optical center and eye without duplicating stage framing.
-    let forward = Vec3::from(c.cam.forward());
-    let p = c.project(Vec3::ZERO);
-    let offset = (p - c.project(p.z * forward)) * 2. / c.ppu(p.z);
-    let eye =
-        -(p.z * forward + offset.x * Vec3::from(c.cam.right()) - offset.y * Vec3::from(c.cam.up()));
+    let eye = c.eye();
     let mut layers = vec![vec![[Hit::default(); 4]; TILE * TILE]; objects.len()];
+    let mut materials = if STUDIO {
+        vec![[Sample::default(); 4]; TILE * TILE * objects.len()]
+    } else {
+        Vec::new()
+    };
+    let mut weights = vec![[0.; 4]; if STUDIO { objects.len() } else { 0 }];
     let mut order = Vec::with_capacity(objects.len());
     let mut receivers = vec![Receiver::default(); objects.len()];
     for (bin, queue) in bins.into_iter().enumerate() {
@@ -276,13 +378,15 @@ pub(super) fn draw(c: &mut Canvas, objects: &mut [Instance]) -> Result<()> {
                 active.push(tri.layer);
                 layers[tri.layer].fill([Hit::default(); 4]);
             }
-            raster(
+            let start = if STUDIO { tri.layer * TILE * TILE } else { 0 };
+            raster::<STUDIO>(
                 c,
                 eye,
                 (ox, oy),
                 &objects[tri.layer],
                 tri,
                 &mut layers[tri.layer],
+                &mut materials[start..],
             );
         }
         for y in oy..(oy + TILE).min(c.h) {
@@ -292,7 +396,10 @@ pub(super) fn draw(c: &mut Canvas, objects: &mut [Instance]) -> Result<()> {
                 let mut rgb = Vec3::ZERO;
                 let mut opacity = 0.;
                 for &k in &active {
-                    receivers[k] = Receiver::default()
+                    receivers[k] = Receiver::default();
+                    if STUDIO {
+                        weights[k] = [0.; 4];
+                    }
                 }
                 for (sample, _) in SAMPLES.iter().enumerate() {
                     order.clear();
@@ -311,6 +418,9 @@ pub(super) fn draw(c: &mut Canvas, objects: &mut [Instance]) -> Result<()> {
                         r.z += hit.depth * w;
                         r.p += hit.p * w;
                         r.n += hit.n * w;
+                        if STUDIO {
+                            weights[k][sample] = w;
+                        }
                         rgb += hit.rgb * w;
                         opacity += w;
                         remaining -= w;
@@ -323,13 +433,26 @@ pub(super) fn draw(c: &mut Canvas, objects: &mut [Instance]) -> Result<()> {
                     continue;
                 }
                 c.pix[i] = c.pix[i] * (1. - opacity.min(1.)) + rgb.extend(opacity.min(1.));
+                if STUDIO {
+                    let rect = &mut c.geometry.rect;
+                    if rect.2 == 0 {
+                        *rect = (x, y, x + 1, y + 1);
+                    } else {
+                        *rect = (
+                            rect.0.min(x),
+                            rect.1.min(y),
+                            rect.2.max(x + 1),
+                            rect.3.max(y + 1),
+                        );
+                    }
+                }
                 for &k in &active {
                     let mut r = receivers[k];
                     if r.coverage <= 0. {
                         continue;
                     }
-                    if c.geometry.hits.len() >= 9_000_000 {
-                        return Err("mesh exceeds 9 million visible surface pixels".into());
+                    if c.geometry.hits.len() >= MAX_HITS {
+                        return Err("mesh exceeds 9 million visible surface pixels. Reduce frame size or overlapping meshes".into());
                     }
                     if let Some(matte) = &mut objects[k].matte {
                         matte[i] = r.coverage
@@ -337,8 +460,18 @@ pub(super) fn draw(c: &mut Canvas, objects: &mut [Instance]) -> Result<()> {
                     r.z /= r.coverage;
                     r.p /= r.coverage;
                     r.n = r.n.normalize_or_zero();
+                    if STUDIO {
+                        let m = material_hit(
+                            &r,
+                            &materials[k * TILE * TILE + cell],
+                            &layers[k][cell],
+                            weights[k],
+                            &mut c.geometry.edges,
+                        )?;
+                        push_bounded(&mut c.geometry.materials, m, MAX_HITS);
+                    }
                     r.next = c.geometry.heads[i];
-                    c.geometry.hits.push(r);
+                    push_bounded(&mut c.geometry.hits, r, MAX_HITS);
                     c.geometry.heads[i] = c.geometry.hits.len() as u32;
                 }
             }
@@ -350,6 +483,39 @@ pub(super) fn draw(c: &mut Canvas, objects: &mut [Instance]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_non_coplanar_samples_keep_separate_shadow_origins() {
+        let mut hits = [Hit::default(); 4];
+        let mut samples = [Sample {
+            plane: Vec3::Y,
+            ..Sample::default()
+        }; 4];
+        samples[0].material.albedo = Vec3::X;
+        samples[1].material.albedo = Vec3::Z;
+        let mut receiver = Receiver {
+            coverage: 0.375,
+            ..Receiver::default()
+        };
+        let weights = [0.25, 0.125, 0., 0.];
+        let mut edges = Vec::new();
+        let MaterialHit::Plane(avg) =
+            material_hit(&receiver, &samples, &hits, weights, &mut edges).unwrap()
+        else {
+            panic!("coplanar samples should share a receiver")
+        };
+        assert!(edges.is_empty());
+        assert!(avg.albedo.abs_diff_eq(vec3(2., 0., 1.) / 3., 1e-6));
+        hits[1].p = Vec3::Y;
+        receiver.p = Vec3::Y / 3.;
+        let split = material_hit(&receiver, &samples, &hits, weights, &mut edges).unwrap();
+        assert!(matches!(split, MaterialHit::Edge { start: 0, end: 2 }));
+        for (j, (r, m)) in edges.iter().enumerate() {
+            assert_eq!((r.p, r.coverage), (hits[j].p, weights[j]));
+            assert_eq!(m.albedo, samples[j].material.albedo);
+        }
+    }
+
     #[test]
     fn near_plane_clip_interpolates_attributes_and_keeps_both_front_edges() {
         let plate = Plate::new(View {
@@ -450,13 +616,28 @@ mod tests {
             bounds: (0, 0, 1, 1),
         };
         let mut hit = [[Hit::default(); 4]; 1];
-        raster(&canvas, Vec3::Z, (0, 0), &obj, &triangle, &mut hit);
+        let mut materials = [[Sample::default(); 4]; 1];
+        raster::<true>(
+            &canvas,
+            Vec3::Z,
+            (0, 0),
+            &obj,
+            &triangle,
+            &mut hit,
+            &mut materials,
+        );
         // At (.375,.125), affine weights are (1,6,1)/8. The far green
         // vertex has depth 8, so dividing by z gives (4,3,4)/11 instead.
         let texel = vec3(8., 3., 0.) / 11.;
         let tint = vec3(8., 7., 4.) / 11.;
         let expected = shade(mat, &obj.brush, texel * tint, Vec3::Z, Vec3::Z);
         assert!(hit[0][0].rgb.abs_diff_eq(expected, 1e-6));
+        let m = materials[0][0].material;
+        assert!(
+            m.albedo
+                .abs_diff_eq(texel * tint * mat.base * obj.brush.l.tint, 1e-6)
+        );
+        assert_eq!((m.roughness, m.metallic), (mat.roughness, mat.metallic));
     }
 
     #[test]
