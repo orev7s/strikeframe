@@ -3,7 +3,7 @@
 use super::number;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
-use strikeframe::scene::{Layer, Scene};
+use strikeframe::scene::{Kind, Layer, Scene};
 
 fn layer(l: &Layer) -> Value {
     // Compare the full compiled curves and field programs, not just their
@@ -19,6 +19,11 @@ fn layer(l: &Layer) -> Value {
         "turbulence":l.turbulence,"spill":l.spill,"force":l.force,
         "fade_in":l.fade_in,"fade_out":l.fade_out,"mask":l.mask,"mute":!l.visible,"bias":l.bias,
     });
+    // An unaccented field inherits the base tint. Changing just color should
+    // report one edit, even when the inherited tint changes with it.
+    if l.kind == Kind::Field && l.accent == l.tint {
+        v["accent"] = Value::Null;
+    }
     for (key, curve) in [
         ("radius", &l.radius),
         ("width", &l.width),

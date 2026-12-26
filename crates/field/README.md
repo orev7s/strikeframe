@@ -2,7 +2,8 @@
 
 A field turns coordinates and time into one brightness or coverage value.
 Compile it once and share the immutable `Program` between render workers.
-Evaluation uses a fixed 1 KiB register array on the stack and allocates nothing.
+Evaluation uses a fixed stack register array and allocates nothing. The array
+occupies 1 KiB for one sample or 8 KiB for eight simultaneous samples.
 
 ```rust
 use strike_field::Program;
@@ -19,6 +20,26 @@ assert_eq!(brightness, 1.0);
 - `Program::eval(&self, x: f32, y: f32, t: f32, seed: f32) -> f32` returns a
   finite scalar. Values above one can feed glow. Use `saturate` for coverage.
   Non-finite inputs or individual math results become zero.
+- `Program::eval8(&self, x: [f32; 8], y: [f32; 8], t: f32, seed: f32)`
+  returns eight independent values in sample order. The renderer groups visible
+  pixels so it dispatches each instruction once for the group.
+
+## Scene controls
+
+A field defaults to a camera-facing square with half-width `radius`. Use
+`plane=ground pos=foot` for local X/Z axes on the floor at the target, or
+`plane=vertical` for world X/Y. The chosen plane passes through `pos`.
+Rotation in degrees and optional `bounds=xmin,ymin,xmax,ymax` use local
+coordinates. Bounds clip sampling without stretching the expression. Each
+minimum must be less than its maximum within the default `-1,-1,1,1`.
+Leave some space for any soft edge or moving highlight.
+
+The renderer clamps the scalar to 0..128. Up to 1, it sets coverage and,
+if an `accent` is given, blends from `color` to `accent` in linear light.
+Values above 1 amplify the final tint at full coverage. Without an accent
+the tint stays at `color`. This example paints a narrow band on the floor.
+
+    field pulse pos=foot plane=ground radius=2 bounds=-1,-.25,1,.25 color=#189 accent=#ffd expr="smoothstep(.24,0,abs(y))*smoothstep(.94,.48,abs(x))*exp(-9*abs(x+1-2*t))"
 
 ## Expression reference
 

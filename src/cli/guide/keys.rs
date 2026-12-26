@@ -1,12 +1,15 @@
 //! Short answers for individual keys. The scene compiler owns applicability.
 use serde_json::{Value, json};
-use strikeframe::scene::{COMMON, Result, VISUALS};
+use strikeframe::scene::{COMMON, Kind, Result, VISUALS};
 
 pub(super) fn lookup(query: &str) -> Result<Value> {
     let (kind, key) = query.split_once('.').unwrap();
     let Some((_, _, keys)) = VISUALS.iter().find(|v| v.0 == kind) else {
         return Err(format!("unknown topic '{query}'. Use a visual KIND.KEY like slash.width or fx spec sfx for sound controls"));
     };
+    if let Some(reason) = Kind::parse(kind)?.unused_option(key) {
+        return Err(format!("{query} is unsupported. {reason}"));
+    }
     if !keys.split_whitespace().chain(COMMON.split_whitespace()).any(|s| s == key) {
         return Err(format!("unknown option '{key}' for {kind}. See fx spec {kind},visual"));
     }
@@ -19,13 +22,11 @@ pub(super) fn lookup(query: &str) -> Result<Value> {
         "color" if kind == "warp" => "Warp refracts earlier layers. It has no tint.",
         "color" => "Primary tint, #RGB or #RRGGBB.",
         "accent" if kind == "field" => "Optional second tint. Scalar 0..1 blends color toward accent. Above 1 amplifies accent.",
-        "accent" if matches!(kind, "light" | "fire" | "smoke" | "ink" | "warp") => "Unused here. Use color for a light or flow, warp for refraction.",
         "accent" => "Secondary tint, #RGB or #RRGGBB. Sprite uses it on dissolve edges.",
         "seed" => "Unsigned 64-bit integer. Defaults to a deterministic seed from the scene seed and ID.",
         "power" => "Brightness or distortion 0..64, default 1. Accepts curves.",
         "opacity" => "Opacity 0..1, default 1. Fades multiply it. Accepts curves.",
         "radius" => "Extent or scale 0..64, in world units for radial shapes. Accepts curves.",
-        "angle" if matches!(kind, "ring" | "halo" | "light" | "warp") => "Unused on this radial effect. Use plane for ring orientation.",
         "angle" | "pitch" | "roll" => "Rotation -36000..36000 degrees. Accepts curves. Mesh rotates roll Z, pitch X, then angle Y.",
         "blend" if kind == "mesh" => "Only over is supported.",
         "blend" => "add | over | screen | multiply. See fx spec visual.",

@@ -170,7 +170,7 @@ impl Layer {
         row.keys(&keys)?;
         for key in row.args.keys() {
             if let Some(reason) = kind.unused_option(key) {
-                return Err(format!("{} does not support {key}. {reason}", row.kind));
+                return Err(format!("{} does not support {key} ({reason})", row.kind));
             }
         }
         let arc = matches!(kind, Slash | Trail | Beam | Bolt);

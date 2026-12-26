@@ -1,7 +1,7 @@
 //! In-binary reference, with option names sourced from the scene compiler.
 mod keys;
 use serde_json::{Value, json};
-use strikeframe::scene::{COMMON, Result, VISUALS};
+use strikeframe::scene::{COMMON, Kind, Result, VISUALS};
 
 const PRESETS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/presets.rs"));
 
@@ -145,7 +145,8 @@ fn visual(k: &str) -> Value {
     let (_, desc, keys) = VISUALS.iter().find(|v| v.0 == k).unwrap();
     let sample = match k {
         "slash" | "trail" => "from=actor to=target dur=400ms sweep=.42 bend=1.8 width=.4",
-        "beam" | "bolt" => "from=actor to=target dur=280ms color=#63bfff",
+        "beam" => "from=actor to=target dur=300ms sweep=.11 color=#63bfff",
+        "bolt" => "from=actor to=target dur=300ms sweep=.06 color=#63bfff",
         "cracks" => "pos=foot radius=2.6 count=9",
         "sparks" | "shards" | "dust" => "pos=target count=48 speed=7 direction=-1,1,0 spread=80",
         "vortex" => "pos=center radius=1.4 count=120 speed=2",
@@ -155,30 +156,35 @@ fn visual(k: &str) -> Value {
         "wave" | "seal" | "ring" => "plane=ground pos=foot radius=2.4 width=.04",
         "orb" | "portal" => "pos=center radius=~.1,1.2,.1 speed=2",
         "warp" => "pos=target radius=2 warp=.16",
-        "fire" | "smoke" | "ink" => "pos=foot dur=1.2s grid=96 wind=.2 turbulence=1",
-        "field" => "pos=center expr=\"exp(-50*abs(r-.8*t))\"",
-        "sprite" => "path=\"art/sigil.png\" dissolve=0,1",
+        "fire" | "smoke" => "pos=foot dur=1.2s grid=96 wind=.2 turbulence=1",
+        "ink" => "pos=target dur=1.2s grid=96 wind=.2 turbulence=1",
+        "field" => "pos=center expr=\"exp(-50*abs(r-.8*t))\" color=#39f accent=#aff",
+        "sprite" => "path=\"sigil.png\" dissolve=0,1",
         "mesh" => "path=jewel.glb pos=center radius=1 angle=0,180 pitch=15 rim=2 accent=#6ff count=120 speed=3",
         _ => "pos=center",
     };
-    let mut item = json!({"kind":k,"effect":desc,"keys":keys,"common":COMMON,
-        "example":format!("{k} fx1 {sample}"),"next":"fx spec visual or fx spec curves"});
+    let kind = Kind::parse(k).unwrap();
+    let common = COMMON.split_whitespace()
+        .filter(|key| kind.unused_option(key).is_none())
+        .collect::<Vec<_>>().join(" ");
+    let mut item = json!({"kind":k,"effect":desc,"keys":keys,"common":common,
+        "example":format!("{k} fx1 {sample}"),"next":format!("fx spec {k}.KEY or fx spec visual")});
     let note = match k {
-        "slash" | "trail" => {
-            "sweep is the fraction of dur until the tip reaches to. bend and sway curve the path in world units."
+        "slash" | "trail" | "beam" | "bolt" => {
+            item["note"] = json!(keys::sweep(k));
+            ""
         }
         "sparks" | "shards" | "dust" => {
             "spread is a cone half-angle in degrees, speed is world units per second. count 0..20000, bounce 0..1."
         }
-        "wave" | "seal" | "ring" => "plane=ground|face|vertical. Angles use degrees.",
-        "fire" | "smoke" | "ink" => {
-            "grid 32..256, wind -1..1, turbulence 0..3. Use a low grid while iterating."
-        }
-        "field" => {
-            "Scalar expression over x,y (-1..1), r, a, t (0..1), seed, pi, tau. Supports arithmetic, sin, cos, abs, exp, smoothstep, noise, fbm, circle and box."
-        }
-        "sprite" => "PNG path is relative to the scene file. dissolve ranges from 0 to 1.",
+        "wave" | "seal" => "Defaults to pos=foot plane=ground. Also face (camera) or vertical (world XY).",
+        "ring" => "Defaults to pos=target plane=face (camera), even when moved to foot. Use plane=ground for a floor ring or vertical for world XY.",
+        "fire" | "smoke" => "Rises from pos (default foot). grid 32..256, wind -1..1, turbulence 0..3. See fx spec flow.",
+        "ink" => "Centered on pos (default target). grid 32..256, wind -1..1, turbulence 0..3. See fx spec flow.",
+        "field" => "fx spec math lists functions and variables. Scalar 0..1 controls coverage and blends color toward an optional accent. Above 1 amplifies it. plane=face (camera, default), ground (+X,+Z) or vertical (+X,+Y). bounds=xmin,ymin,xmax,ymax in -1..1, increasing. Clips without rescaling.",
+        "sprite" => "Still PNG relative to scene. radius is half the longest side. dissolve 0..1.",
         "mesh" => "Local static GLB or geometry OBJ relative to scene. radius fits half the longest side. angle/pitch/roll animate Y/X/Z in degrees. rim 0..64, count 0..20000 surface sparks, both default 0. blend=over, stage masks only. Use mask=fx1 on a later effect. See fx asset-info PATH.",
+        "warp" => "Distorts earlier layers. Use warp=-2..2 for strength. No tint.",
         _ => "",
     };
     if !note.is_empty() {
