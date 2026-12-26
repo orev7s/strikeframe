@@ -83,7 +83,7 @@ fn matte(rgb: &mut Vec<u8>, rgba: &[u8]) {
     }
 }
 
-fn image(file: File, w: u32, h: u32) -> png::Encoder<'static, File> {
+fn image<W: Write>(file: W, w: u32, h: u32) -> png::Encoder<'static, W> {
     let mut encoder = png::Encoder::new(file, w, h);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
@@ -91,13 +91,23 @@ fn image(file: File, w: u32, h: u32) -> png::Encoder<'static, File> {
     encoder
 }
 
+fn encode_png(file: impl Write, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
+    let mut writer = image(file, w, h).write_header().map_err(describe)?;
+    writer.write_image_data(rgba).map_err(describe)?;
+    writer.finish().map_err(describe)
+}
+
+/// Encode and flush a lossless 8-bit RGBA PNG to a caller-managed writer.
+pub fn write_png(file: impl Write, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
+    check_rgba(w, h, rgba)?;
+    encode_png(file, w, h, rgba)
+}
+
 /// Write a lossless 8-bit RGBA PNG.
 pub fn png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
     check_rgba(w, h, rgba)?;
     let (output, file) = Output::create(path)?;
-    let mut writer = image(file, w, h).write_header().map_err(describe)?;
-    writer.write_image_data(rgba).map_err(describe)?;
-    writer.finish().map_err(describe)?;
+    encode_png(file, w, h, rgba)?;
     output.publish()
 }
 

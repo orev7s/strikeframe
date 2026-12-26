@@ -86,6 +86,31 @@ fn wave_is_interleaved_clamped_signed_pcm24() {
 }
 
 #[test]
+fn buffered_png_matches_file_output_and_propagates_flush_errors() {
+    use std::io::{BufWriter, Write};
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("image.png");
+    let pixels = [4, 5, 6, 0, 240, 167, 98, 84];
+    png(&path, 2, 1, &pixels).unwrap();
+    let mut buf = BufWriter::new(Vec::new());
+    strike_media::write_png(&mut buf, 2, 1, &pixels).unwrap();
+    assert_eq!(*buf.get_ref(), fs::read(path).unwrap());
+    assert!(strike_media::write_png(&mut buf, 2, 1, &[]).is_err());
+
+    struct BadFlush;
+    impl Write for BadFlush {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other("test flush failure"))
+        }
+    }
+    let err = strike_media::write_png(BadFlush, 2, 1, &pixels).unwrap_err();
+    assert!(err.contains("test flush failure"), "{err}");
+}
+
+#[test]
 fn png_and_apng_preserve_unassociated_color_and_exact_delays() {
     let dir = tempdir().unwrap();
     let frames = [[12, 34, 56, 255], [4, 5, 6, 0], [240, 167, 98, 84]];

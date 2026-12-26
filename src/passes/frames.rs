@@ -5,13 +5,17 @@ use crate::cli::Frames;
 use serde_json::Value;
 use std::{
     fs,
-    io::Cursor,
+    io::{BufWriter, Cursor},
     path::{Path, PathBuf},
 };
 use strikeframe::{
     render::{Engine, View},
     scene::{self, Scene},
 };
+
+// Every frame has a durable marker. Bound the work to read progress between
+// full job snapshots independently of the length of the movie.
+const SNAPSHOT_FRAMES: u32 = 16;
 
 struct Spool {
     dir: PathBuf,
@@ -21,18 +25,27 @@ struct Spool {
 }
 
 impl Spool {
-    fn open(job: &Job, scene: &Scene, step: &Step) -> Result<Self> {
+    fn load(job: &Job, step: &Step) -> Result<Self> {
         let dir = job.spool();
         // The chain includes the plan, input assets and edits accepted so far.
         let key = (job.state.chain, job.state.pass, job.state.step);
         let id = dir.join("render.json");
-        if dir.try_exists()? {
-            disk::directory(&dir)?;
-            if disk::read_json::<(u32, usize, usize)>(&id)? != key {
-                return Err(format!("{}: wrong render spool", dir.display()).into());
-            }
-        } else {
-            if job.state.frames > 0 {
+        disk::directory(&dir)?;
+        if disk::read_json::<(u32, usize, usize)>(&id)? != key {
+            return Err(format!("{}: wrong render spool", dir.display()).into());
+        }
+        Ok(Self {
+            dir,
+            stop: job.root.join("stop"),
+            stamp: disk::checksum(&id)?,
+            movie: step.verb == "render",
+        })
+    }
+
+    fn open(job: &Job, scene: &Scene, step: &Step) -> Result<Self> {
+        let dir = job.spool();
+        if !dir.try_exists()? {
+            if job.state.total > 0 || job.state.frames > 0 {
                 return Err(format!(
                     "{}: missing frame spool. Restore it before resuming",
                     dir.display()
@@ -41,16 +54,15 @@ impl Spool {
             }
             let stage = scene.base.join(".frames");
             fs::create_dir(&stage)?;
+            let key = (job.state.chain, job.state.pass, job.state.step);
             disk::write_json(&stage.join("render.json"), &key)?;
             fs::rename(&stage, &dir)?;
             disk::sync(dir.parent().unwrap())?;
         }
-        Ok(Self {
-            dir,
-            stop: job.root.join("stop"),
-            stamp: disk::checksum(&id)?,
-            movie: step.verb == "render",
-        })
+        let spool = Self::load(job, step)?;
+        // A killed writer may have renamed a marker just before its dir sync.
+        disk::sync(&dir)?;
+        Ok(spool)
     }
 
     fn path(&self, i: u32) -> PathBuf {
@@ -72,11 +84,31 @@ impl Spool {
         disk::verify(&self.path(i), self.expected(i)?)
     }
 
-    fn commit(&self, i: u32, view: View, rgba: &[u8]) -> Result<()> {
+    // A damaged earlier marker must not hide a later checkpoint. This count
+    // is for reporting only. Reuse always verifies each PNG against its CRC.
+    fn progress(&self, saved: u32, total: u32) -> u32 {
+        (saved..total.min(saved + SNAPSHOT_FRAMES))
+            .rev()
+            .find(|&i| self.expected(i).is_ok())
+            .map_or(saved, |i| i + 1)
+    }
+
+    fn commit(&self, stage: &Path, i: u32, view: View, rgba: &[u8]) -> Result<()> {
         let path = self.path(i);
-        strike_media::png(&path, view.size.0, view.size.1, rgba)?;
-        disk::file(&path)?.sync_all()?;
-        let marker = (i, disk::checksum(&path)?, self.stamp);
+        // Flush the file before rename. A crash during encoding leaves only
+        // disposable staging data. Publishing the marker syncs both names.
+        let temp = tempfile::Builder::new()
+            .prefix(".frame-")
+            .tempfile_in(stage)?;
+        strike_media::write_png(
+            BufWriter::new(temp.as_file()),
+            view.size.0,
+            view.size.1,
+            rgba,
+        )?;
+        temp.as_file().sync_all()?;
+        let marker = (i, disk::checksum(temp.path())?, self.stamp);
+        temp.persist(&path)?;
         disk::write_json(&path.with_extension("crc"), &marker)?;
         Ok(())
     }
@@ -121,6 +153,16 @@ impl Frames for Spool {
 }
 
 impl Job {
+    pub(super) fn frame_progress(&self, step: &Step) -> u32 {
+        let saved = self.state.frames;
+        if saved < self.state.total
+            && let Ok(spool) = Spool::load(self, step)
+        {
+            return spool.progress(saved, self.state.total);
+        }
+        saved
+    }
+
     pub(super) fn export(
         &mut self,
         engine: &mut Engine,
@@ -131,26 +173,30 @@ impl Job {
         let export = step.export(scene, path)?;
         let mut spool = Spool::open(self, scene, step)?;
         let frames = scene.frame_count();
+        let previous = spool.progress(self.state.frames, self.state.total);
         self.state.total = frames;
         self.save()?;
         let mut reused = 0;
         let mut repaired = 0;
         for i in 0..frames {
             if self.stop_requested()? {
+                self.save()?;
                 return Ok(None);
             }
             if spool.verify(i).is_ok() {
                 reused += 1;
             } else {
-                if i < self.state.frames {
+                if i < previous {
                     repaired += 1;
                 }
                 let rgba = engine.rgba(scene, export.view, i)?;
-                spool.commit(i, export.view, &rgba)?;
+                spool.commit(&scene.base, i, export.view, &rgba)?;
             }
             if i >= self.state.frames {
                 self.state.frames = i + 1;
-                self.save()?;
+                if i == 0 || i + 1 == frames || (i + 1).is_multiple_of(SNAPSHOT_FRAMES) {
+                    self.save()?;
+                }
             }
         }
         if self.stop_requested()? {

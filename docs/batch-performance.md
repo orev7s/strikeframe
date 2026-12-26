@@ -43,7 +43,22 @@ CPU is median total child user plus system time. RSS uses Linux `wait4` high-wat
 
 The pass reports showed peaks of 1, 4 and 12 jobs respectively. During warmups, sampling `/proc` every 2 ms observed up to 2, 5 and 13 process threads, and 9 in a separate command. A separate live check saw 12 active shots on seven successive status calls. Their recorded intervals overlapped for 286 ms. A 24-shot check using the same mixed scenes and seed variants admitted 10 concurrent reviews under the reported memory limit and 12 subsequent two-sample 480×320 stills. Treat `--jobs` as a cap.
 
-A separate game export check used the example scenes with one pass, 144×96 tiles, two samples and `--wav`. With `--jobs 12`, live status showed 12 active transparent sequences as the frame count advanced from 61 to 371. The same request with `atlas` admitted three active shots under the memory limit. All 1,698 atlas tiles matched the corresponding sequence frames pixel for pixel, with identical timestamps, events and mixes. For a single small export, direct `fx atlas` avoids the checkpointing and review work that `run` and `batch` perform.
+## Atlas exports and recovery
+
+The **older build `fdd4291dafa9`** admitted three simultaneous atlas exports and 12 transparent sequences with `--jobs 12` on the same 12 example scenes. All 1,698 atlas tiles matched the sequence frames pixel for pixel, with identical timestamps, events and mixes. The newer scheduler estimates atlas memory from tile dimensions, padding and frame count. Both builds below reached **12 active atlas exports** in live status and the pass report. The 1 GiB scheduling estimate can still reduce concurrency for larger jobs.
+
+```sh
+fx batch example | sed '/^pass proof/,$d' > cards.batch
+printf 'pass deploy\n  atlas --size 144x96 --samples 2 --wav\n' >> cards.batch
+fx batch run cards.batch --jobs 12 -o cards
+```
+
+| Release build (SHA-256 prefix) | Median wall s (range) | CPU s | Peak RSS MiB | Tiles/s |
+|---|---:|---:|---:|---:|
+| New scheduler, original checkpoints `9c9cfa3b659e` | 4.30 (4.02–5.28) | 8.12 | 149.2 | 395 |
+| Same scheduler, buffered PNGs and frame markers for progress `e1e477581e7e` | 3.20 (3.11–3.32) | 7.50 | 149.3 | 530 |
+
+Three measured runs per build alternated order after a warmup on the shared eight-CPU host with local F2FS storage. Each used a fresh directory. Rates divide 1,698 tiles by median wall time including WAVs, review sheets, the board and [recovery checkpoints](passes.md#storage-and-recovery-boundaries). All 49 product and review files and 3,408 spool files matched the older build byte for byte. Spools added 10.34 MiB in file lengths and occupied 20.90 MiB of disk blocks in both builds. Sync latency and machine load affect these times. Direct `fx atlas` avoids checkpoint and review costs for a single export.
 
 ## Finish two choices
 

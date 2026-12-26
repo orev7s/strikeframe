@@ -136,13 +136,13 @@ impl Job {
                 if let Some(step) = pass.steps.get(s.step) {
                     out["command"] = json!(step.verb);
                     out["line"] = json!(step.line);
+                    if s.total != 0 {
+                        out["frames"] = json!(self.frame_progress(step));
+                        out["total"] = json!(s.total);
+                        out["spool"] = json!(self.spool());
+                    }
                 }
                 out["completed_steps"] = json!(s.step);
-                if s.total != 0 {
-                    out["frames"] = json!(s.frames);
-                    out["total"] = json!(s.total);
-                    out["spool"] = json!(self.spool());
-                }
             }
         }
         if state == "failed"

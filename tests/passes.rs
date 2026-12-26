@@ -615,7 +615,7 @@ fn killed_sprite_exports_reuse_intact_frames_and_match_direct_bundles() {
         let mut retained = Vec::new();
         for i in 0..33 {
             let file = spool.join(format!("{i:05}.png"));
-            if file.with_extension("crc").exists() && !(1..=3).contains(&i) {
+            if file.with_extension("crc").exists() && !(1..=4).contains(&i) {
                 retained.push((
                     file.clone(),
                     file.metadata().unwrap(),
@@ -623,9 +623,17 @@ fn killed_sprite_exports_reuse_intact_frames_and_match_direct_bundles() {
                 ));
             }
         }
+        // Account for all markers, including any newer than state.json.
+        let committed = retained.len() + 4;
+        assert_eq!(status["frames"], committed);
+        // Model loss between publishing a PNG and its marker. An unmarked
+        // file must not count toward progress or be used during assembly.
+        fs::write(spool.join(format!("{committed:05}.png")), b"unmarked").unwrap();
         fs::write(spool.join("00001.png"), b"torn").unwrap();
         fs::remove_file(spool.join("00002.png")).unwrap();
         fs::write(spool.join("00003.crc"), b"[").unwrap();
+        fs::remove_file(spool.join("00004.crc")).unwrap();
+        assert_eq!(ok(dir, &["status", "out"]), status);
         fs::write(dir.join("out/002-game/.pending/pack"), b"partial").unwrap();
         fs::write(dir.join("source.fx"), "scene unrelated").unwrap();
         let id = spool.join("render.json");
@@ -660,7 +668,7 @@ fn killed_sprite_exports_reuse_intact_frames_and_match_direct_bundles() {
         let result: Value =
             serde_json::from_slice(&fs::read(export.join("result.json")).unwrap()).unwrap();
         assert_eq!(result["reused_frames"], retained.len());
-        assert_eq!(result["repaired_frames"], 3);
+        assert_eq!(result["repaired_frames"], 4);
         let mut args = vec![op, "source.fx", "-s", "glint.power=.8", "-o", "direct"];
         args.extend(flags);
         fs::write(dir.join("source.fx"), source).unwrap();
@@ -680,7 +688,7 @@ fn killed_sprite_exports_reuse_intact_frames_and_match_direct_bundles() {
             );
         }
         eprintln!(
-            "{op} retained {} intact PNGs and repaired 3. All 33 frames, manifest and WAV match direct output.",
+            "{op} retained {} intact PNGs and repaired 4. All 33 frames, manifest and WAV match direct output.",
             retained.len()
         );
     }
