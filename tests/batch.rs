@@ -214,6 +214,96 @@ fn twelve_in_flight_one_reply_one_decision_and_portable_evidence() {
 }
 
 #[test]
+fn textured_proofs_fit_twelve_and_resize_from_the_verified_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let model = include_bytes!("../examples/mesh/sunwing.glb");
+    fs::write(root.join("wing.glb"), model).unwrap();
+    fs::write(
+        root.join("rig.fx"),
+        "scene Studio size=384x256\nmesh prop path=wing.glb clip=Unfurl dur=2\nlight key type=area shadow=0,1,0 dur=2\n",
+    )
+    .unwrap();
+    let mut plan = (0..12)
+        .map(|i| format!("shot w{i} rig.fx at={}ms\n", 600 + 40 * i))
+        .collect::<String>();
+    plan.push_str("pass proof\nframe -a {at}\npass finish\nframe -a {at}\n");
+    let proof = one(input(
+        root,
+        &plan,
+        &["run", "-", "-o", "job", "--manual", "--jobs", "12"],
+    ));
+    assert_eq!(proof["jobs"], 12);
+    assert_eq!(proof["completed"], 12);
+    fs::remove_file(root.join("wing.glb")).unwrap();
+    let saved = root.join("job/shots/w0/assets/0000.glb");
+    fs::write(&saved, b"changed").unwrap();
+    let args = [
+        "approve",
+        "job",
+        "proof",
+        "--only",
+        "w0,w1,w2",
+        "-s",
+        "w0:scene.size=1440x900",
+        "-s",
+        "w1:scene.size=1440x900",
+        "-s",
+        "w2:scene.size=1440x900",
+    ];
+    let state = fs::read(root.join("job/batch.json")).unwrap();
+    assert!(fail(root, &args).contains("changed"));
+    assert_eq!(fs::read(root.join("job/batch.json")).unwrap(), state);
+    fs::write(&saved, model).unwrap();
+    assert_eq!(ok(root, &["resume", "job"]), proof);
+    let finish = ok(root, &args);
+    assert_eq!(finish["completed"], 3);
+    assert!(finish["jobs"].as_u64().unwrap() < 3);
+    assert!(finish["limit"].is_string());
+    assert!(!root.join("job/shots/w3/002-finish").exists());
+    assert_eq!(ok(root, &["resume", "job"]), finish);
+}
+
+#[test]
+fn later_asset_changes_and_cached_meshes_keep_conservative_costs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for name in ["a.glb", "b.glb"] {
+        fs::write(
+            root.join(name),
+            include_bytes!("../examples/mesh/tidefan.glb"),
+        )
+        .unwrap();
+    }
+    // All snapshots are prepared before the proof, including temporary
+    // variants in later passes. These two paths may be different at render.
+    let src = "shot single\nscene One\nmesh prop path=a.glb\npass proof\nframe -a .2 --size 96x64\npass next\n";
+    for (out, steps, fallback) in [
+        (
+            "cached",
+            "frame -a .2 --size 96x64\nframe -a .3 --size 96x64",
+            [false, true],
+        ),
+        (
+            "alternate",
+            "frame -a .2 --size 96x64 -s prop.path=b.glb",
+            [true, true],
+        ),
+    ] {
+        one(input(
+            root,
+            &format!("{src}{steps}"),
+            &["run", "-", "-o", out, "--manual"],
+        ));
+        let state = read(root.join(out).join("batch.json"));
+        for (i, large) in fallback.into_iter().enumerate() {
+            let bytes = state[0]["shots"][0]["costs"][i].as_u64().unwrap();
+            assert_eq!(bytes >= 96 << 20, large, "{out} pass {i}");
+        }
+    }
+}
+
+#[test]
 fn native_quality_with_nested_rayon_and_temporary_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
