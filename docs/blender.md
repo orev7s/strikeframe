@@ -2,6 +2,8 @@
 
 Animate a rigid prop in Blender, time the effect and sound in Strikeframe, then adjust glow over footage in Blender. Start with [Sunwing](../examples/mesh/sunwing.fx) and its [animated GLB](../examples/mesh/sunwing.glb). Only the last step needs Blender.
 
+To reuse Blender lamps, [export a light rig](blender-lights.md) as an editable `.fx` scene and combine it with a prop or effect.
+
 ![Folded and open wings at the same two instants in Blender, on the Strikeframe stage and back in Blender over blue.](../showcase/blender.png)
 
 Left shows crops of the original unlit Cycles renders. Middle shows the game stage. Right shows the isolated EXRs after reducing bloom in the Blender compositor. At contact, **clip frame 24, scene frame 30 and compositor frame 31** all show the same pose.

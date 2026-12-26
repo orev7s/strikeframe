@@ -22,7 +22,7 @@ TARGETS = {"aarch64-unknown-linux-musl": 183, "x86_64-unknown-linux-musl": 62}
 COMMON = """
     LICENSE README.md skills/strikeframe/SKILL.md docs/**/*.md
     tools/benchmark.py tools/benchmark_batch.py tools/fixtures/corona.fx
-    tools/blender_composite.py tools/reel.py
+    tools/blender_composite.py tools/blender_lights.py tools/reel.py
     examples/airlock.fx examples/eclipse.fx examples/frost.fx examples/inferno.fx
     examples/ink.fx examples/rail.fx examples/seal.fx examples/storm.fx examples/strike.fx
     examples/foley.batch examples/studio.batch examples/strike.plan
