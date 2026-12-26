@@ -29,7 +29,7 @@ Omit `--full` to run just the first two workloads. The script creates the scenes
 
 ## What was timed
 
-- **Proof** runs `fx batch example`’s first pass with `--manual`. Each shot has its own time and one 384×256 PNG at one sample. The separate baseline renders the same frames from independently prepared scenes.
+- **Proof** runs the first pass of `fx batch example` with `--manual`. Each shot has its own time and one 384×256 PNG at one sample. The separate baseline renders the same frames from independently prepared scenes.
 - **Mixed** inspects three times (`hit-6f,hit,hit+12f`) at 288×192 and one sample. It keeps the first nine example shots and adds an audio-only airlock, a rotating OBJ with a sampled WAV in a nested directory, and two fire grids plus smoke. Each shot includes a stereo mix and timing report.
 - **Full** runs both example passes automatically. After proof, it inspects six times from start through hit to end at 450×300 with two samples, then renders a 900×600 still with four samples. Each separate `fx run` uses a matching two-pass plan. All cases retain the default 0.55-frame shutter.
 
@@ -39,6 +39,23 @@ All 12 proof files, 81 mixed review files and 108 full-run files matched byte fo
 
 Four warm-cache trials per cell used the same AArch64 Linux release build (`fdd4291dafa9`, SHA-256 prefix). Eight logical CPUs were available. One-minute system load averaged 18.25 at the start and 16.39 at the end. Other work shared the machine, so these ranges describe this run. Wall time covers launch through exit and stdout collection. Twelve separate `fx --version` invocations took 29.4 ms in total, with a median of 1.52 ms. No startup cost was subtracted.
 
-CPU is median total child user plus system time. RSS uses Linux `wait4` high-water marks, taking the largest process in a sequential set. Files are median logical output bytes. Stdout includes newlines and paths as printed. The temporary working directory was 101 bytes long. Batch prints absolute paths and one line per pass. Separate `frame` and `inspect` print relative paths here. Moving the test changes reply sizes.
+CPU is median total child user plus system time. RSS uses Linux `wait4` high-water marks, taking the largest process in a sequential set. File sizes are medians of the sum of logical file lengths in MiB. Stdout includes newlines and paths as printed. The temporary working directory was 101 bytes long. Batch prints absolute paths and one line per pass. Separate `frame` and `inspect` print relative paths here. Moving the test changes reply sizes.
 
 The pass reports showed peaks of 1, 4 and 12 jobs respectively. During warmups, sampling `/proc` every 2 ms observed up to 2, 5 and 13 process threads, and 9 in a separate command. A separate live check saw 12 active shots on seven successive status calls. Their recorded intervals overlapped for 286 ms. A 24-shot check using the same mixed scenes and seed variants admitted 10 concurrent reviews under the reported memory limit and 12 subsequent two-sample 480×320 stills. Treat `--jobs` as a cap.
+
+A separate game export check used the example scenes with one pass, 144×96 tiles, two samples and `--wav`. With `--jobs 12`, live status showed 12 active transparent sequences as the frame count advanced from 61 to 371. The same request with `atlas` admitted three active shots under the memory limit. All 1,698 atlas tiles matched the corresponding sequence frames pixel for pixel, with identical timestamps, events and mixes. For a single small export, direct `fx atlas` avoids the checkpointing and review work that `run` and `batch` perform.
+
+## Finish two choices
+
+Run each command separately and review each board before approval. The ink sun and its highlight start two frames later at 60 fps. The frost impact gains 4.5 dB before limiting.
+
+```sh
+fx batch example > twelve.batch
+fx batch run twelve.batch --manual --jobs 12 -o picks
+fx batch approve picks proof --only ink,frost \
+  -s ink:sun.at=hit-9.666667ms -s ink:lacquer.at=hit-9.666667ms \
+  -s frost:rupture.gain_db=-6
+fx batch approve picks finish
+```
+
+In a separate four-trial check after warmup, the selection command took a median **931 ms** (867–1093 ms) and printed 500–501 bytes. Only two finish directories appeared. The twelve proof outputs retained their hashes and modification times. Each revised review and still matched a standalone render with the same edits. To revisit a held option later, use `fx status picks/shots/strike` and follow its approval command.
