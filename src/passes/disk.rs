@@ -33,6 +33,17 @@ struct SavedPlate {
     frames: BTreeMap<u32, u32>,
 }
 
+impl SavedPlate {
+    fn folder(&self) -> Result<&str> {
+        if !self.name.strip_prefix("plate").is_some_and(|s| {
+            s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())
+        }) {
+            return Err("invalid plate snapshot directory name".into());
+        }
+        Ok(&self.name)
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Asset {
     name: String,
@@ -109,7 +120,8 @@ pub(super) fn write_json(path: &Path, value: &impl Serialize) -> Result<u32> {
 }
 
 pub(super) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    Ok(serde_json::from_reader(file(path)?).map_err(|e| format!("{}: {e}", path.display()))?)
+    let reader = io::BufReader::new(file(path)?);
+    Ok(serde_json::from_reader(reader).map_err(|e| format!("{}: {e}", path.display()))?)
 }
 
 fn text(input: impl Read) -> Result<String> {
@@ -155,14 +167,22 @@ impl Snapshot {
             edits.push(format!("{id}.path=../../assets/{}", asset.name));
         }
         if let Some(p) = plate(doc)? {
-            let saved = self.plates.get(&p.path)
+            let saved = self
+                .plates
+                .get(&p.path)
                 .filter(|s| s.sequence == p.frames.is_some())
-                .ok_or_else(|| format!("plate '{}' is outside the snapshot. Start a new job", p.path))?;
+                .ok_or_else(|| {
+                    format!("plate '{}' is outside the snapshot. Start a new job", p.path)
+                })?;
             if let Some(i) = p.indices().find(|i| !saved.frames.contains_key(i)) {
-                return Err(format!("{}: {i:05}.png is outside the snapshot. Start a new job", p.path).into());
+                return Err(format!(
+                    "{}: {i:05}.png is outside the snapshot. Start a new job",
+                    p.path
+                )
+                .into());
             }
             let file = if saved.sequence { "" } else { "/00000.png" };
-            edits.push(format!("{}.path=../../assets/{}{file}", p.id, saved.name));
+            edits.push(format!("{}.path=../../assets/{}{file}", p.id, saved.folder()?));
         }
         Ok(doc.patch(&edits)?)
     }
@@ -175,7 +195,7 @@ impl Snapshot {
                 .map_err(|e| format!("asset '{input}': {e}"))?;
         }
         for (input, saved) in &self.plates {
-            let folder = dir.join(&saved.name);
+            let folder = dir.join(saved.folder()?);
             directory(&folder)?;
             for (&i, &crc) in &saved.frames {
                 verify(&folder.join(format!("{i:05}.png")), crc)
@@ -204,6 +224,18 @@ impl Job {
             File::open(&input).map_err(|e| format!("{}: {e}", input.display()))?,
         )?)?;
         let base = input.parent().unwrap();
+        Self::initialize(out, source, base, &plan_text, passes, manual, delay_ms)
+    }
+
+    pub fn initialize(
+        out: &Path,
+        source: Document,
+        base: &Path,
+        plan_text: &str,
+        passes: Vec<plan::Pass>,
+        manual: bool,
+        delay_ms: u64,
+    ) -> Result<(Self, File)> {
         Scene::compile(&source, base)?;
 
         let out = std::path::absolute(out)?;
@@ -218,6 +250,7 @@ impl Job {
         let root = temp.path();
         let guard = File::create_new(root.join("lock"))?;
         guard.try_lock()?;
+        File::create_new(root.join("control"))?;
         let assets = root.join("assets");
         fs::create_dir(&assets)?;
         publish(&root.join("plan.txt"), plan_text.as_bytes())?;
@@ -235,19 +268,23 @@ impl Job {
         plan::validate(source.clone(), &passes, |doc| {
             if let Some(p) = plate(doc)? {
                 let name = format!("plate{:04}", snapshot.plates.len());
-                let saved = snapshot.plates.entry(p.path.clone()).or_insert_with(|| SavedPlate {
-                    name,
-                    sequence: p.frames.is_some(),
-                    frames: BTreeMap::new(),
-                });
+                let saved = snapshot
+                    .plates
+                    .entry(p.path.clone())
+                    .or_insert_with(|| SavedPlate {
+                        name,
+                        sequence: p.frames.is_some(),
+                        frames: BTreeMap::new(),
+                    });
                 if saved.sequence != p.frames.is_some() {
                     return Err(format!("{}: cannot be both a still and a directory", p.path).into());
                 }
-                let folder = assets.join(&saved.name);
+                let folder = assets.join(saved.folder()?);
                 if saved.frames.is_empty() {
                     p.preflight(base)?;
                     fs::create_dir(&folder)?;
                 }
+                let previous = saved.frames.len();
                 for (i, path) in p.indices().zip(p.files(base)) {
                     if saved.frames.contains_key(&i) {
                         continue;
@@ -263,7 +300,9 @@ impl Job {
                     copy.sync_all()?;
                     saved.frames.insert(i, crc32fast::hash(&data));
                 }
-                sync(&folder)?;
+                if previous != saved.frames.len() {
+                    sync(&folder)?;
+                }
             }
             for (_, key) in paths(doc) {
                 if snapshot.assets.contains_key(key) {
@@ -309,11 +348,15 @@ impl Job {
         Ok((job, guard))
     }
 
-    pub fn open(root: &Path) -> Result<Self> {
+    pub fn read_state(root: &Path) -> Result<State> {
         let (state, crc): (State, u32) = read_json(&root.join("state.json"))?;
         if crc32fast::hash(&serde_json::to_vec(&state)?) != crc {
             return Err("job state changed or damaged".into());
         }
+        Ok(state)
+    }
+
+    pub fn open(root: &Path, state: State) -> Result<Self> {
         verify(&root.join("snapshot.json"), state.snapshot)?;
         let snapshot: Snapshot = read_json(&root.join("snapshot.json"))?;
         verify(&root.join("plan.txt"), snapshot.plan)?;

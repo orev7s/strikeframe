@@ -39,7 +39,9 @@ if an `accent` is given, blends from `color` to `accent` in linear light.
 Values above 1 amplify the final tint at full coverage. Without an accent
 the tint stays at `color`. This example paints a narrow band on the floor.
 
-    field pulse pos=foot plane=ground radius=2 bounds=-1,-.25,1,.25 color=#189 accent=#ffd expr="smoothstep(.24,0,abs(y))*smoothstep(.94,.48,abs(x))*exp(-9*abs(x+1-2*t))"
+```fx
+field pulse pos=foot plane=ground radius=2 bounds=-1,-.25,1,.25 color=#189 accent=#ffd expr="smoothstep(.24,0,abs(y))*smoothstep(.94,.48,abs(x))*exp(-9*abs(x+1-2*t))"
+```
 
 ## Expression reference
 

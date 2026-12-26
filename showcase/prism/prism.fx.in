@@ -1,0 +1,33 @@
+// Copy to prism.fx and build the rail take first. See README.md.
+// Change glass.value for the shield or back.x to reposition the entire overlay.
+scene "Prism break" size=1200x800 dur=2s fps=60 seed=182 bloom=.83
+mark hit 51f
+plate back path=rail-take frames=120 fps=60 x=~0:.473,.395:.5,.425:.5,.54:.477,.91:.458 y=~0:.445,.395:.5,.425:.5,.54:.508,.91:.498 scale=~0:.7,.39:1,.425:1,.53:1.035,.92:.97
+point ward -1.24,1.17,.06
+let glass 337bff
+let uv 703aff
+let pearl 91fff9
+
+// Wind up the shield and catch the beam at frame 51.
+field hull pos=ward at=hit-610ms dur=761ms radius=~0:.06,.33:1.54,.63:1.47,.81:1.68,1:2.15 angle=23 color=$glass accent=$pearl power=~0,.96,.82,1.32,.08 expr="exp(-68*abs(length(1.79*x,y)-.86))*(.22+1.3*smoothstep(-.6,.35,cos(3*atan2(y,1.79*x)+8*t)))"
+field seams pos=ward at=hit-482ms dur=595ms radius=~0:.29,.3:1.43,.8:1.58,1:1.88 angle=23 color=$uv accent=$pearl power=~0,1.16,.8,1.55,.15 expr="exp(-63*abs(abs(length(1.79*x,y)-.76)-.07))*(.13+smoothstep(-.46,.32,cos(5*atan2(y,1.79*x)-12*t)))"
+field shield pos=ward at=hit-419ms dur=522ms radius=~0:.39,.4:1.32,.81:1.53,1:1.89 angle=23 color=$glass opacity=.32 power=.19,.23,.34,.03 fade_out=170ms expr="smoothstep(.87,.84,length(1.79*x,y))*(.14+length(1.79*x,y)^4+.38*exp(-66*abs(sin(12*y+3*t))))"
+field pool pos=foot plane=ground at=hit-508ms dur=1110ms radius=2.71 color=$uv power=0,.042,.142,.051,0 expr="exp(-11*r*r)"
+field vanes pos=ward at=hit-426ms dur=599ms radius=~0:1.02,.41:1.53,.69:1.73,1:2.72 angle=23 color=$glass accent=$pearl power=~0:0,.38:1.44,.68:2,1:0 expr="smoothstep(.046,.002,abs(length(1.79*x,y)-.937)+.19*abs(sin(6*atan2(y,1.79*x)-7*t)))"
+field spoke pos=ward at=hit-416ms dur=554ms radius=~0:.25,.38:1.45,.72:1.68,1:1.92 angle=23 color=$glass accent=$pearl power=~0:0,.51:.85,.74:1.53,1:0 expr="exp(-61*abs(length(1.79*x,y)-.59))*smoothstep(.2,.94,cos(6*atan2(y,1.79*x)-14*t))"
+field web pos=ward at=hit-276ms dur=424ms radius=~0:.64,.28:1.41,.6:1.52,1:2.07 angle=23 color=$glass accent=$pearl power=~0:0,.37:.18,.67:.58,1:0 expr="smoothstep(.88,.66,length(1.79*x,y))*exp(-7*abs(sin(12*1.79*x)+sin(17*y)+sin(10*y-15*x)))"
+field rip pos=ward at=hit dur=258ms angle=23 color=$glass accent=$pearl radius=0:.3,.34:1.84,1:2.67 power=1.63,1.16,.3,0 expr="exp(-67*abs(length(1.9*x,y)-.87+.04*sin(5*a+4*t)))*smoothstep(-.2,.2,sin(4*a-4*t))"
+
+// Break the glass. Move the complete overlay with back.x, back.y and back.scale.
+flash crack pos=ward at=hit dur=146ms color=$glass accent=$pearl angle=113 width=.043 radius=1.48 count=5
+rays burst pos=ward at=hit dur=265ms angle=151 spread=58 radius=2.4 color=$glass accent=$pearl width=.033 count=17
+rays backlight pos=ward at=hit dur=214ms angle=-69 spread=38 radius=1.94 color=$uv accent=$pearl width=.029 count=11
+shards shatter pos=ward at=hit+1f dur=823ms count=29 direction=-1,.93,-.18 spread=75 width=.322 speed=7.93 gravity=16 drag=2.67 bounce=.34 color=$glass accent=$pearl
+sparks ions pos=ward at=hit+1f dur=713ms count=60 direction=-1,.55,0 spread=117 width=.015 speed=8.91 gravity=12 drag=3.6 color=$uv accent=$pearl
+
+// Keep the original shot audio and layer the glass release.
+sfx source sample path=rail-take/mix.wav dur=2s gain_db=-4
+sfx draw metal at=hit-522ms dur=496ms pitch=-6 reverse=true gain_db=-13 pan=~-.47,-.1
+sfx snap crack at=hit dur=178ms pitch=6 gain_db=-6 pan=-.15
+sfx bass impact at=hit dur=358ms pitch=-10 gain_db=-8 pan=-.11
+sfx splinter glass at=hit+1f dur=790ms pitch=-4 highpass_hz=1950 gain_db=-8 width=1.47 pan=~-.13,-.5 echo=.21 echo_ms=54 feedback=.14

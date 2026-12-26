@@ -1,6 +1,6 @@
 //! An index for the last published pass. Keep the working scene distinct
 //! from one-off variants and leave detailed metrics in the command reports.
-use super::{Job, Phase, Result, disk};
+use super::{Activity, Job, Phase, Result, disk};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -8,7 +8,11 @@ fn levels(out: &mut Value, data: &Value) {
     if let Some(db) = data["peak_db"].as_f64() {
         out["peak_db"] = json!((db * 100.0).round() / 100.0);
     }
-    for key in ["limited_frames", "pre_limit_clipped_frames", "clipped_frames"] {
+    for key in [
+        "limited_frames",
+        "pre_limit_clipped_frames",
+        "clipped_frames",
+    ] {
         if data[key].as_u64().is_some_and(|n| n > 0) {
             out[key] = data[key].clone();
         } else {
@@ -23,14 +27,14 @@ fn levels(out: &mut Value, data: &Value) {
 }
 
 impl Job {
-    pub(super) fn report(&self, busy: bool) -> Result<Value> {
+    pub(super) fn report(&self, activity: Activity) -> Result<Value> {
         let s = &self.state;
         let state = match s.phase {
             Phase::Waiting => "waiting",
             Phase::Done => "done",
-            _ if s.error.is_some() => "failed",
-            _ if !busy => "paused",
-            _ if self.stop_requested()? => "stopping",
+            _ if activity == Activity::Idle && s.error.is_some() => "failed",
+            _ if activity == Activity::Idle => "paused",
+            _ if activity == Activity::Stopping => "stopping",
             Phase::Announce | Phase::Delay(_) if self.snapshot.delay_ms > 0 => "delay",
             _ => "running",
         };
@@ -52,11 +56,18 @@ impl Job {
                     match step.verb.as_str() {
                         "inspect" | "compare" => {
                             out["review"] = json!(product.join("report.json"));
+                            out.as_object_mut().unwrap().remove("flags");
                             if step.verb == "inspect" {
                                 let review = sub.join(name);
-                                if review.join("mix.wav").is_file() {
+                                // A generated chart should not redirect delivery
+                                // to its listening copy instead of the master.
+                                if (!step.proof || out.get("mix").is_none())
+                                    && review.join("mix.wav").is_file()
+                                {
                                     out["mix"] = json!(product.join("mix.wav"));
-                                    if let Ok(data) = disk::read_json::<Value>(&review.join("report.json")) {
+                                    if let Ok(data) =
+                                        disk::read_json::<Value>(&review.join("report.json"))
+                                    {
                                         levels(&mut out, &data["audio"]["mix"]);
                                     }
                                 }
@@ -134,7 +145,9 @@ impl Job {
                 }
             }
         }
-        if let Some(error) = &s.error {
+        if state == "failed"
+            && let Some(error) = &s.error
+        {
             out["error"] = json!(error);
         }
         if matches!(state, "paused" | "failed") {
@@ -142,5 +155,4 @@ impl Job {
         }
         Ok(out)
     }
-
 }

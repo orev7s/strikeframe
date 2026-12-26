@@ -1,6 +1,9 @@
 //! Plans deliberately have no wildcard, shell or general file arguments.
 use super::Result;
-use std::{collections::HashSet, path::{Path,PathBuf}};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 use strikeframe::scene::{Document, Scene, split};
 
 pub(super) struct Pass {
@@ -101,7 +104,10 @@ impl Step {
     }
 
     fn is_preview(&self) -> bool {
-        matches!(self.verb.as_str(), "frame" | "sheet" | "inspect" | "compare")
+        matches!(
+            self.verb.as_str(),
+            "frame" | "sheet" | "inspect" | "compare"
+        )
     }
 
     pub fn is_export(&self) -> bool {
@@ -114,6 +120,53 @@ impl Step {
         args.extend(["--out".into(), out.to_string_lossy().into_owned()]);
         crate::cli::Export::parse(&args, scene, &self.edits)
             .map_err(|e| format!("plan line {}: {e}", self.line).into())
+    }
+
+    // Review times depend on the proposed edit, even if the command itself
+    // has no overrides. Sampled compare measures both shots on A's clock.
+    fn validate_review(&self, before: &Document, after: &Document) -> Result<()> {
+        let mut at = Vec::new();
+        let mut flags = self.flags.iter();
+        while let Some(flag) = flags.next() {
+            match flag.as_str() {
+                "--at" => {
+                    let value = flags.next().unwrap();
+                    if self.verb == "frame" {
+                        if !at.is_empty() || value.contains("..") {
+                            return Err("frame needs one time".into());
+                        }
+                        at.push(value.clone());
+                    } else {
+                        at.extend(value.split(',').map(str::to_owned));
+                    }
+                }
+                "--size" => {
+                    strikeframe::scene::size(flags.next().unwrap())?;
+                }
+                "--samples" => {
+                    if !(1..=16).contains(&flags.next().unwrap().parse::<u32>()?) {
+                        return Err("--samples must be 1..16".into());
+                    }
+                }
+                "--shutter" => {
+                    if !(0.0..=1.0).contains(&flags.next().unwrap().parse::<f32>()?) {
+                        return Err("--shutter must be 0..1".into());
+                    }
+                }
+                "--transparent" | "--reverse" => {}
+                _ => return Err(format!("unexpected {flag} for {}", self.verb).into()),
+            }
+        }
+        if !at.is_empty() {
+            let scene = Scene::compile(after, Path::new("."))?;
+            if self.verb == "compare" {
+                let a = Scene::compile(before, Path::new("."))?;
+                crate::review::times(&a, &at, a.duration.max(scene.duration))?;
+            } else {
+                crate::review::times(&scene, &at, scene.duration)?;
+            }
+        }
+        Ok(())
     }
 
     fn parse(line: usize, tokens: Vec<String>) -> Result<Self> {
@@ -165,10 +218,14 @@ impl Step {
                     "--stems" if verb == "audio" => step.stems = Some(filename(&value()?)?),
                     "--set" => step.edits.push(value()?),
                     "--audio" | "--ids" if verb == "check" => step.flags.push(key.to_owned()),
-                    "--size" | "--samples" | "--shutter" | "--at" | "--columns" | "--padding" => {
+                    "--size" | "--samples" | "--shutter" | "--at" | "--columns" | "--padding"
+                        if !matches!(verb, "check" | "audio") =>
+                    {
                         step.flags.extend([key.to_owned(), value()?])
                     }
-                    "--reverse" | "--transparent" | "--silent" | "--wav" => {
+                    "--reverse" | "--transparent" | "--silent" | "--wav"
+                        if !matches!(verb, "check" | "audio") =>
+                    {
                         step.flags.push(key.to_owned())
                     }
                     _ => return Err(format!(
@@ -186,6 +243,23 @@ impl Step {
         }
         if step.out.is_none() {
             step.out = default.map(str::to_owned);
+        }
+        if let Some(name) = &step.out {
+            let suffix = match verb {
+                "audio" => ".wav",
+                "sheet" | "frame" => ".png",
+                _ => "",
+            };
+            if !name.to_ascii_lowercase().ends_with(suffix) {
+                return Err(format!("{verb} needs a {suffix} output").into());
+            }
+            if step
+                .stems
+                .as_ref()
+                .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            {
+                return Err("master WAV and --stems need different names".into());
+            }
         }
         for (key, option) in [("scene.size=", "--size"), ("scene.bg=", "--transparent")] {
             if step.edits.iter().any(|s| s.starts_with(key))
@@ -263,7 +337,9 @@ pub(super) fn validate(
 ) -> Result<()> {
     visit(&doc)?;
     for step in passes.iter().flat_map(|p| &p.steps) {
-        let edited = (!step.edits.is_empty()).then(|| step.variant(&doc)).transpose()?;
+        let edited = (!step.edits.is_empty())
+            .then(|| step.variant(&doc))
+            .transpose()?;
         if let Some(variant) = &edited {
             visit(variant)?;
         }
@@ -273,6 +349,12 @@ pub(super) fn validate(
             // atlas rows, etc.). Reject it before publishing consent.
             let scene = Scene::compile(current, Path::new("."))?;
             step.export(&scene, Path::new(step.out.as_ref().unwrap()))?;
+        } else if step.is_preview() {
+            step.validate_review(&doc, current)
+                .map_err(|e| format!("plan line {}: {e}", step.line))?;
+        } else if step.stems.is_some() && Scene::compile(current, Path::new("."))?.sounds.is_empty()
+        {
+            return Err(format!("plan line {}: no active cues for --stems", step.line).into());
         }
         if step.verb == "set" {
             doc = edited.unwrap();

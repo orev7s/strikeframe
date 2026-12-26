@@ -4,6 +4,7 @@ mod floor;
 mod rig;
 
 use glam::{Vec2, Vec3, vec2, vec3};
+use rayon::prelude::*;
 use rig::{Capsule, Hit};
 
 /// Foot anchor for the white actor. Y is up and each figure is two units tall.
@@ -128,78 +129,102 @@ impl Camera {
         };
         let dx = self.right / self.focal;
         let dy = -self.up / self.focal;
-        // Horizontal scanlines share the same plane depth. A ray's forward component is
-        // exactly one, so the ray parameter doubles as the depth throughout the renderer.
-        for y in 0..height {
-            let start = self.forward + dy * (y as f32 + 0.5 - self.center.y);
-            let t = -self.eye.y / start.y;
-            let row = floor::Row::new(self, start, t);
-            for x in 0..width {
-                let i = y * width + x;
-                let ray = start + dx * (x as f32 + 0.5 - self.center.x);
-                let p = self.eye + t * ray;
-                stage.world[i] = [p.x, 0.0, p.z];
-                stage.depth[i] = t;
-                stage.rgb[i] = row.color(p, ray, blocky).to_array();
-            }
+        if len == 0 {
+            return stage;
         }
-
-        // Restrict the detailed geometry pass to a conservative projected bound per figure.
-        for (id, anchor) in [(1, ACTOR), (2, TARGET)] {
-            let [cx, cy, depth] = self.project([anchor[0], 1.0, anchor[2]]);
-            let extent = self.pixels_per_unit(depth - 1.25) * 1.2 + 1.0;
-            let lo = |a: f32| (a - extent) as usize;
-            let hi = |a: f32| (a + extent).ceil() as usize;
-            let foot = Vec3::from_array(anchor);
-            let eye = self.eye - foot;
-            for y in lo(cy)..hi(cy).min(height) {
+        // The two projections are independent of the row. Limit all expensive
+        // figure shading and supersampling to their conservative footprints.
+        let figures = [(1, ACTOR), (2, TARGET)].map(|(id, anchor)| {
+            let [cx, cy, distance] = self.project([anchor[0], 1.0, anchor[2]]);
+            let extent = self.pixels_per_unit(distance - 1.25) * 1.2 + 1.0;
+            let range =
+                |c: f32, end: usize| (c - extent) as usize..((c + extent).ceil() as usize).min(end);
+            (
+                id,
+                Vec3::from_array(anchor),
+                cy,
+                distance,
+                range(cx, width),
+                range(cy, height),
+            )
+        });
+        // Shade each scanline independently within the caller's Rayon pool.
+        (
+            stage.rgb.par_chunks_mut(width),
+            stage.depth.par_chunks_mut(width),
+            stage.normal.par_chunks_mut(width),
+            stage.world.par_chunks_mut(width),
+            stage.object.par_chunks_mut(width),
+        )
+            .into_par_iter()
+            .enumerate()
+            .with_min_len(4096usize.div_ceil(width))
+            .for_each(|(y, (rgb, depth, normal, world, object))| {
+                // Each ray's forward component is one. Horizontal scanlines share
+                // the same plane depth.
                 let start = self.forward + dy * (y as f32 + 0.5 - self.center.y);
-                for x in lo(cx)..hi(cx).min(width) {
-                    let i = y * width + x;
+                let t = -self.eye.y / start.y;
+                let row = floor::Row::new(self, start, t);
+                for x in 0..width {
                     let ray = start + dx * (x as f32 + 0.5 - self.center.x);
-                    let mut ground = Vec3::from_array(stage.rgb[i]);
-                    let (hit, edge) = if blocky {
-                        (rig::cast_blocks(eye, ray), true)
-                    } else {
-                        let capsule = Capsule::new(eye, ray);
-                        // Only pixels within a pixel radius of the capsule edge need multisampling.
-                        let error = capsule.silhouette_distance();
-                        // Very local diffusion of the upper softbox reflection into the lens.
-                        if error > 0.0 && error < 0.38 {
-                            let top = (0.44 + (cy - y as f32) * depth / self.focal).clamp(0., 1.);
-                            let tint = if id == 1 {
-                                vec3(0.026, 0.022, 0.022)
-                            } else {
-                                vec3(0.009, 0.004, 0.007)
-                            };
-                            ground += tint * (top * (1.0 - error / 0.38).powi(3));
-                            stage.rgb[i] = ground.to_array();
-                        }
-                        if error > depth / self.focal {
-                            continue;
-                        }
-                        (capsule.hit(), error.abs() < depth / self.focal)
-                    };
-                    if let Some(hit) = hit
-                        && hit.depth < stage.depth[i]
-                    {
-                        stage.normal[i] = hit.normal.to_array();
-                        stage.depth[i] = hit.depth;
-                        stage.world[i] = (foot + hit.point).to_array();
-                        stage.object[i] = id;
-                    }
-
-                    let color = if blocky {
-                        sample_pixel::<2>(dx, dy, ray, ground, id, |r| rig::cast_blocks(eye, r))
-                    } else if edge {
-                        sample_pixel::<4>(dx, dy, ray, ground, id, |r| Capsule::new(eye, r).hit())
-                    } else {
-                        hit.map_or(ground, |h| rig::shade(h, ray, id))
-                    };
-                    stage.rgb[i] = color.to_array();
+                    let p = self.eye + t * ray;
+                    world[x] = [p.x, 0.0, p.z];
+                    depth[x] = t;
+                    rgb[x] = row.color(p, ray, blocky).to_array();
                 }
-            }
-        }
+                for &(id, foot, cy, distance, ref cols, ref rows) in &figures {
+                    if !rows.contains(&y) {
+                        continue;
+                    }
+                    let eye = self.eye - foot;
+                    for x in cols.clone() {
+                        let ray = start + dx * (x as f32 + 0.5 - self.center.x);
+                        let mut ground = Vec3::from_array(rgb[x]);
+                        let (hit, edge) = if blocky {
+                            (rig::cast_blocks(eye, ray), true)
+                        } else {
+                            let capsule = Capsule::new(eye, ray);
+                            // Only pixels within a pixel radius of the capsule edge need multisampling.
+                            let error = capsule.silhouette_distance();
+                            // Very local diffusion of the upper softbox reflection into the lens.
+                            if error > 0.0 && error < 0.38 {
+                                let top =
+                                    (0.44 + (cy - y as f32) * distance / self.focal).clamp(0., 1.);
+                                let tint = if id == 1 {
+                                    vec3(0.026, 0.022, 0.022)
+                                } else {
+                                    vec3(0.009, 0.004, 0.007)
+                                };
+                                ground += tint * (top * (1.0 - error / 0.38).powi(3));
+                                rgb[x] = ground.to_array();
+                            }
+                            if error > distance / self.focal {
+                                continue;
+                            }
+                            (capsule.hit(), error.abs() < distance / self.focal)
+                        };
+                        if let Some(hit) = hit
+                            && hit.depth < depth[x]
+                        {
+                            normal[x] = hit.normal.to_array();
+                            depth[x] = hit.depth;
+                            world[x] = (foot + hit.point).to_array();
+                            object[x] = id;
+                        }
+
+                        let color = if blocky {
+                            sample_pixel::<2>(dx, dy, ray, ground, id, |r| rig::cast_blocks(eye, r))
+                        } else if edge {
+                            sample_pixel::<4>(dx, dy, ray, ground, id, |r| {
+                                Capsule::new(eye, r).hit()
+                            })
+                        } else {
+                            hit.map_or(ground, |h| rig::shade(h, ray, id))
+                        };
+                        rgb[x] = color.to_array();
+                    }
+                }
+            });
         stage
     }
 }

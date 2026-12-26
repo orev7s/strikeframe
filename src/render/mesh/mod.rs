@@ -42,7 +42,7 @@ impl Pose {
 
 struct Instance<'a> {
     brush: Brush<'a>,
-    model: Rc<Model>,
+    model: std::sync::Arc<Model>,
     pose: Pose,
     opacity: f32,
     mask: Option<canvas::Mask<'a>>,

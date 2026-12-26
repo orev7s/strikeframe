@@ -2,6 +2,8 @@
 
 Use one `plate` row for a local still or numbered PNGs. The stage stays the default in scenes without a plate. Paths resolve from the scene file. Quote spaces. Omit `bg` or set `bg=plate`.
 
+[Watch Prism break](../showcase/prism.mp4) or [rebuild the moving shield over the rail shot](../showcase/prism/README.md).
+
 ## Try a shot from scratch
 
 Run in an empty directory. This makes a moving background with the built-in strike, then adds a second impact. The new mark drives both the flash and the crack.

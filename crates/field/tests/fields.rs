@@ -197,3 +197,48 @@ fn documented_fields_render_and_move() {
         assert!(brightest > 0.8 && motion > 0.25);
     }
 }
+
+#[test]
+fn eight_lanes_are_independent_and_match_scalar_evaluation() {
+    let xs = [
+        f32::NAN,
+        f32::INFINITY,
+        -3.1,
+        -1.,
+        -0.,
+        0.25,
+        1.25,
+        f32::MAX,
+    ];
+    let ys = [0.6, -0., -1.4, 1., 0., f32::NEG_INFINITY, -0.25, 13.];
+    for expr in [
+        "x",
+        "seed",
+        "t",
+        "x+y*(-x)/y",
+        "x%y+mod(x,t)",
+        "min(r,a)+pow(x,t)+y^2",
+        "sin(x)+cos(y)-tan(x)",
+        "asin(x)+acos(y)+atan(y)+atan2(x,y)",
+        "abs(x)+sign(y)",
+        "floor(x)+ceil(y)+round(x)+fract(y)",
+        "exp(x)+exp2(y)-log(x)-log2(y)+sqrt(y)",
+        "mix(clamp(x,y,t),saturate(y),step(t,x))",
+        "smoothstep(x,t,y)+smoothstep(y,y,x)",
+        "noise(x,y)+fbm(3*x+t,y)",
+        "circle(x,y,t)+box(x,y,t,x)+length(x,y)",
+    ] {
+        let program = Program::parse(expr).unwrap();
+        for (t, seed) in [(0.375, 92.), (1., -0.), (f32::NAN, f32::INFINITY)] {
+            let batch = program.eval8(xs, ys, t, seed);
+            for lane in 0..8 {
+                let scalar = program.eval(xs[lane], ys[lane], t, seed);
+                assert_eq!(
+                    batch[lane].to_bits(),
+                    scalar.to_bits(),
+                    "{expr}, lane {lane}"
+                );
+            }
+        }
+    }
+}

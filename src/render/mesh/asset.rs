@@ -8,7 +8,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    rc::Rc,
+    sync::Arc,
 };
 
 mod glb;
@@ -203,7 +203,7 @@ pub fn asset_info(path: &Path) -> Result<Value> {
 
 struct Entry {
     stamp: Stamp,
-    model: Rc<Model>,
+    model: Arc<Model>,
     recent: Option<Vec<u8>>,
     frame: u64,
 }
@@ -220,7 +220,7 @@ impl Cache {
     pub(in crate::render) fn begin_frame(&mut self) {
         self.frame = self.frame.wrapping_add(1);
     }
-    pub(super) fn get(&mut self, path: &Path) -> Result<Rc<Model>> {
+    pub(super) fn get(&mut self, path: &Path) -> Result<Arc<Model>> {
         let cached = self.entries.get_mut(path);
         if let Some(entry) = cached.as_ref()
             && entry.frame == self.frame
@@ -258,7 +258,7 @@ impl Cache {
             Some(data) => data,
             None => Model::read(path, meta.len)?,
         };
-        let model = Rc::new(Model::parse(path, &data)?);
+        let model = Arc::new(Model::parse(path, &data)?);
         let recent = fresh.then_some(data);
         let bytes = self
             .entries

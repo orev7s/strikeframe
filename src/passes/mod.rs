@@ -1,10 +1,12 @@
 //! Local, single-writer, crash-resumable batches. No terminal state or daemon.
+mod batch;
 mod disk;
 mod frames;
 mod plan;
 mod report;
 mod work;
 
+pub(crate) use batch::{batch_cursor, preflight_approval, prepare};
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -19,19 +21,27 @@ use strikeframe::{render::Engine, scene::Document};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const RUN_HELP: &str = "Example plan (steps use the current scene, output names optional)
-  input shot.fx
-  pass draft
+const RUN_HELP: &str = "Example in a fresh directory (POSIX shell)
+fx new strike -o shot.fx
+cat > cuts.plan <<'PLAN'
+input shot.fx
+pass draft
   check
-  frame -a hit
-  pass finish
+  frame -a hit --size 450x300
+pass finish
   set blade.width=.6
-  sheet -a 0,hit,hit+3f,end
-  render -o cut.avi
+  sheet -a 0,hit,hit+3f,end --size 360x240
+  render --size 450x300 -o cut.avi
+PLAN
 
-  fx run cuts.plan -o work --manual
-  fx approve work draft -s hit.at=520ms
-  fx run - -o auto --delay-ms 800
+Manual review (run one command at a time)
+fx run cuts.plan -o work --manual
+fx approve work draft -s hit.at=520ms
+fx approve work finish
+fx status work
+
+Automatic review from stdin
+fx run - -o auto --delay-ms 800 < cuts.plan
 
 Input is relative to the plan or cwd for stdin. Use check, set, frame,
 sheet, inspect, compare -s, audio, render, sequence or atlas. No shell.
@@ -58,7 +68,9 @@ pub(crate) enum Command {
         delay_ms: Option<u64>,
     },
     /// Show the last preview, progress and next action
-    #[command(after_help = "Example\n  fx status work")]
+    #[command(
+        after_help = "Example\n  fx status work\n\nOpen preview or reuse scene. Resolve artifacts, mix, manifest and review\nagainst dir. At a gate use the reported approve command. After interruption\nuse fx resume DIR. During export, frames can reach total before assembly ends."
+    )]
     Status { dir: PathBuf },
     /// Resume interrupted work or retry a failure. Never grants approval
     #[command(after_help = "Example\n  fx resume work")]
@@ -74,8 +86,10 @@ pub(crate) enum Command {
         #[arg(short, long, value_name = "ID.KEY=VALUE")]
         set: Vec<String>,
     },
-    /// Request a pause at the next command or render frame
-    #[command(after_help = "Example\n  fx stop work\n  fx resume work")]
+    /// Pause an active job between commands or export frames
+    #[command(
+        after_help = "Example\n  fx stop work\n  fx status work\n\nA stopping reply means a pause was requested. Wait for paused before\nusing fx resume work. A finished pass may reach waiting or done first."
+    )]
     Stop { dir: PathBuf },
 }
 
@@ -143,8 +157,13 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn lock(file: &File) -> Result<bool> {
-    match file.try_lock() {
+fn lock(file: &File, observe: bool) -> Result<bool> {
+    let result = if observe {
+        file.try_lock_shared()
+    } else {
+        file.try_lock()
+    };
+    match result {
         Ok(()) => Ok(true),
         Err(TryLockError::WouldBlock) => Ok(false),
         Err(e) => Err(e.into()),
@@ -158,12 +177,62 @@ fn check_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
+// Keep the probe and writer handoff together. The long-lived lock still
+// belongs only to a runner. Never hold control across plan parsing, history
+// verification, rendering or a write to the caller's pipe.
+fn control(root: &Path) -> Result<File> {
+    let path = root.join("control");
+    if !path.try_exists()? {
+        // Jobs from before the handoff lock was introduced.
+        Job::read_state(root)?;
+        match File::create_new(&path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let gate = disk::file(&path)?;
+    gate.lock()?;
+    Ok(gate)
+}
+
+fn clear_stop(root: &Path) -> Result<()> {
+    match fs::remove_file(root.join("stop")) {
+        Ok(()) => disk::sync(root),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn with_runner(root: &Path, guard: File, run: impl FnOnce() -> Result<Value>) -> Result<Value> {
+    let outcome = run();
+    // A late stop cannot spill into another invocation. On abrupt exit
+    // the OS releases both locks, and resume discards the old request.
+    let _gate = control(root)?;
+    clear_stop(root)?;
+    drop(guard);
+    outcome
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Activity {
+    Idle,
+    Running,
+    Stopping,
+}
+
 impl Command {
     pub(crate) fn run(self) -> strikeframe::scene::Result<Value> {
-        self.dispatch().map_err(|e| e.to_string())
+        self.dispatch(&mut Engine::new(), true)
+            .map_err(|e| e.to_string())
     }
 
-    fn dispatch(self) -> Result<Value> {
+    /// In-process execution for a scheduler that owns the output stream.
+    pub(crate) fn run_quiet(self, engine: &mut Engine) -> strikeframe::scene::Result<Value> {
+        self.dispatch(engine, false).map_err(|e| e.to_string())
+    }
+
+    fn dispatch(self, engine: &mut Engine, announce: bool) -> Result<Value> {
         let dir = match &self {
             Self::Run {
                 plan,
@@ -172,8 +241,8 @@ impl Command {
                 delay_ms,
             } => {
                 check_path(out)?;
-                let (job, _guard) = Job::create(plan, out, *manual, delay_ms.unwrap_or_default())?;
-                return job.drive();
+                let (job, guard) = Job::create(plan, out, *manual, delay_ms.unwrap_or_default())?;
+                return with_runner(&job.root.clone(), guard, || job.drive(engine, announce));
             }
             Self::Status { dir }
             | Self::Resume { dir }
@@ -185,33 +254,65 @@ impl Command {
             .map_err(|e| format!("{}: {e}", dir.display()))?;
         check_path(&root)?;
         let guard = disk::file(&root.join("lock"))?;
-        let busy = !lock(&guard)?;
-        let mut job = Job::open(&root)?;
-        match self {
-            Self::Status { .. } => return job.report(busy),
-            Self::Stop { .. } => {
-                if busy && !matches!(job.state.phase, Phase::Done | Phase::Waiting) {
+        let gate = control(&root)?;
+        let busy = !lock(
+            &guard,
+            matches!(self, Self::Status { .. } | Self::Stop { .. }),
+        )?;
+        let state = Job::read_state(&root)?;
+        let runnable = !matches!(state.phase, Phase::Waiting | Phase::Done);
+        match &self {
+            Self::Status { .. } | Self::Stop { .. } => {
+                let activity = if !busy || !runnable {
+                    Activity::Idle
+                } else if matches!(self, Self::Stop { .. }) {
                     disk::publish(&root.join("stop"), b"pause")?;
                     return Ok(json!({"state":"stopping"}));
-                }
-                return job.report(false);
+                } else if root.join("stop").try_exists()? {
+                    Activity::Stopping
+                } else {
+                    Activity::Running
+                };
+                drop(guard);
+                drop(gate);
+                return Job::open(&root, state)?.report(activity);
             }
             _ if busy => return Err("job already running. Use fx status DIR or fx stop DIR".into()),
+            Self::Resume { .. } if !runnable => {
+                drop(guard);
+                drop(gate);
+                let job = Job::open(&root, state)?;
+                job.verify_history()?;
+                return job.report(Activity::Idle);
+            }
+            Self::Approve { name, .. } if state.phase != Phase::Waiting => {
+                drop(guard);
+                drop(gate);
+                return Err(Job::open(&root, state)?.no_approval(name));
+            }
             _ => {}
         }
-        // A fresh resume supersedes any *old* pause request. Clear it before
-        // verification, which can take time on a large previously accepted movie.
-        if job.stop_requested()? {
-            fs::remove_file(root.join("stop"))?;
-        }
-        job.verify_history()?;
+
         if let Self::Approve { name, set, .. } = self {
-            job.approve(&name, set)?;
+            // While verification runs, observers still see the existing gate.
+            drop(gate);
+            let mut job = Job::open(&root, state)?;
+            job.verify_history()?;
+            job.validate_approval(&name, &set)?;
+            clear_stop(&root)?;
+            return with_runner(&root, guard, || {
+                job.approve(set)?;
+                job.drive(engine, announce)
+            });
         }
-        if matches!(job.state.phase, Phase::Done | Phase::Waiting) {
-            return job.report(false);
-        }
-        job.drive()
+        // Discard old requests before exposing the new writer to stop.
+        clear_stop(&root)?;
+        drop(gate);
+        with_runner(&root, guard, || {
+            let job = Job::open(&root, state)?;
+            job.verify_history()?;
+            job.drive(engine, announce)
+        })
     }
 }
 
@@ -252,23 +353,34 @@ impl Job {
         Ok(doc)
     }
 
-    fn approve(&mut self, name: &str, edits: Vec<String>) -> Result<()> {
+    fn no_approval(&self, name: &str) -> Box<dyn std::error::Error> {
+        format!(
+            "no pending approval for '{name}'. Run {}",
+            self.command("status")
+        )
+        .into()
+    }
+
+    fn validate_approval(&self, name: &str, edits: &[String]) -> Result<()> {
         let i = self.state.pass;
         if self.state.phase != Phase::Waiting || self.passes[i - 1].name != name {
-            return Err(format!(
-                "no pending approval for '{name}'. Run {}",
-                self.command("status")
-            )
-            .into());
+            return Err(self.no_approval(name));
         }
         if !edits.is_empty() {
             if i == self.passes.len() {
                 return Err("no following pass to edit".into());
             }
-            let next = self.current()?.patch(&edits)?;
+            let next = self.current()?.patch(edits)?;
             plan::validate(next, &self.passes[i..], |doc| {
                 self.snapshot.rebase(doc).map(|_| ())
             })?;
+        }
+        Ok(())
+    }
+
+    fn approve(&mut self, edits: Vec<String>) -> Result<()> {
+        let i = self.state.pass;
+        if !edits.is_empty() {
             self.state.changes.insert(i, edits);
             self.state.chain = self.state.with_edits(i, self.state.chain)?;
         }
@@ -281,17 +393,22 @@ impl Job {
         self.save()
     }
 
-    fn drive(mut self) -> Result<Value> {
-        let mut engine = Engine::new();
+    fn drive(mut self, engine: &mut Engine, announce: bool) -> Result<Value> {
         let mut doc = self.current()?;
         loop {
             match self.state.phase {
-                Phase::Waiting | Phase::Done => return self.report(false),
+                Phase::Waiting | Phase::Done => return self.report(Activity::Idle),
                 Phase::Announce => {
-                    let mut out = io::stdout().lock();
-                    writeln!(out, "{}", self.report(true)?)?;
-                    out.flush()?;
-                    drop(out);
+                    if announce {
+                        let mut out = io::stdout().lock();
+                        let activity = if self.stop_requested()? {
+                            Activity::Stopping
+                        } else {
+                            Activity::Running
+                        };
+                        writeln!(out, "{}", self.report(activity)?)?;
+                        out.flush()?;
+                    }
                     // Count from a successful flush. If the consumer disappears
                     // before that, the same completed result will be replayed.
                     self.state.phase = if self.snapshot.delay_ms == 0 {
@@ -308,7 +425,7 @@ impl Job {
                             break;
                         }
                         if self.stop_requested()? {
-                            return self.report(false);
+                            return self.report(Activity::Idle);
                         }
                         std::thread::sleep(Duration::from_millis(left.min(50)));
                     }
@@ -333,14 +450,14 @@ impl Job {
                 continue;
             }
             if self.stop_requested()? {
-                return self.report(false);
+                return self.report(Activity::Idle);
             }
             if self.state.error.take().is_some() {
                 self.save()?;
             }
             let step = self.passes[pi].steps[self.state.step].clone();
-            match self.perform(&mut engine, &doc, &step) {
-                Ok(false) => return self.report(false),
+            match self.perform(engine, &doc, &step) {
+                Ok(false) => return self.report(Activity::Idle),
                 Ok(true) if step.verb == "set" => doc = step.variant(&doc)?,
                 Ok(true) => {}
                 Err(e) => {

@@ -6,13 +6,15 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import statistics
 import subprocess
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENES = ("strike.fx", "inferno.fx", "frost.fx")
+SCENES = [ROOT / "examples" / name for name in ("strike.fx", "inferno.fx", "frost.fx")]
+SCENES.append(ROOT / "tools/fixtures/corona.fx")
 
 
 def digest(path):
@@ -21,7 +23,9 @@ def digest(path):
 
 def run(binary, work, env, size):
     results = {}
-    frame = f"frame --size {size} -a hit -o f.png"
+
+    def frame(path, at="hit", flags=""):
+        return f"frame --size {size} -a {at} -o {path}.png{flags}"
 
     def record(name, start, commands, replies, out):
         elapsed = (time.perf_counter_ns() - start) / 1e6
@@ -48,18 +52,13 @@ def run(binary, work, env, size):
                               stdout=subprocess.PIPE, check=True)
         record(name, start, [command], [proc.stdout], [out])
 
-    letters = iter("ghijklmnopqrstuvwxyz")
-
     def session(scene, cases):
         start = time.perf_counter_ns()
         with subprocess.Popen([binary, "session", scene], cwd=work, env=env,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
             try:
                 for index, (name, *commands) in enumerate(cases):
-                    outputs = [next(letters) + ".png" for c in commands if c.startswith("frame ")]
-                    paths = iter(outputs)
-                    commands = [c.replace("f.png", next(paths)) if c.startswith("frame ") else c
-                                for c in commands]
+                    outputs = [c.split(" -o ")[1].split()[0] for c in commands if c.startswith("frame ")]
                     replies = []
                     if index:
                         start = time.perf_counter_ns()
@@ -74,16 +73,17 @@ def run(binary, work, env, size):
             if proc.wait() != 0:
                 raise RuntimeError(f"session failed for {scene}")
 
-    fresh("fresh", frame.replace("frame ", "frame strike.fx "), "f.png")
+    fresh("fresh", f"frame strike.fx --size {size} -a hit -o f.png", "f.png")
     session("strike.fx", [
-        ("first", frame),
-        ("repeat", frame),
-        ("edit", "set blade.width=.62", frame),
-        ("scrub", *(frame.replace("hit", t) for t in ("hit-3f", "hit+2f", "hit+8f"))),
-        ("alpha", frame + " --transparent"),
-        ("return", frame),
-        ("shutter", frame + " --samples 3"),
+        ("first", frame("g")),
+        ("repeat", frame("h")),
+        ("edit", "set blade.width=.62", frame("i")),
+        ("scrub", frame("j", "hit-3f"), frame("k", "hit+2f"), frame("l", "hit+8f")),
+        ("alpha", frame("m", flags=" --transparent")),
+        ("return", frame("n")),
+        ("shutter", frame("o", flags=" --samples 3")),
     ])
+
     def hashes(name):
         return list(results[name]["artifacts"].values())
 
@@ -95,15 +95,26 @@ def run(binary, work, env, size):
     fresh("review", f"inspect strike.fx --size {size} -a 0,hit-2f,hit,hit+3f,end -o review", "review")
     fresh("audio", "audio strike.fx -o mix.wav", "mix.wav")
     fresh("movie", f"render strike.fx --size {size} -o cut.avi", "cut.avi")
-    session("frost.fx", [("frost_first", frame), ("frost_warm", frame)])
-    plume = frame.replace("hit", "hit+26f") + " --samples 3"
-    session("inferno.fx", [("plume_first", plume), ("plume_warm", plume)])
+    session("frost.fx", [("frost_first", frame("p")), ("frost_warm", frame("q"))])
+    session("inferno.fx", [
+        ("plume_first", frame("r", "hit+26f", " --samples 3")),
+        ("plume_warm", frame("s", "hit+26f", " --samples 3")),
+    ])
+    offsets = [27, 27, 28, 29, 28, 27, 29, 34, 35, 39, 40, 39, 38, 39]
+    session("corona.fx", [(f"jet_{i}", frame(f"jet{i}", f"hit+{t}f"))
+                          for i, t in enumerate(offsets)])
+    seen = {}
+    for i, t in enumerate(offsets):
+        image = hashes(f"jet_{i}")
+        if seen.setdefault(t, image) != image:
+            raise RuntimeError(f"fluid seek changed hit+{t}f")
     return results
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--fx", type=Path, default=ROOT / "target/release/fx")
+    default = ROOT / "target/release" / ("fx.exe" if os.name == "nt" else "fx")
+    parser.add_argument("--fx", type=Path, default=default)
     parser.add_argument("--baseline", type=Path, help="alternate builds and compare output hashes")
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--rounds", type=int, default=5)
@@ -112,14 +123,18 @@ def main():
     args = parser.parse_args()
     if args.rounds < 1 or args.threads < 1:
         parser.error("rounds and threads must be positive")
+    if not re.fullmatch(r"[0-9]+x[0-9]+", args.size):
+        parser.error("expected --size WIDTHxHEIGHT")
     binaries = {"fx": args.fx.resolve(strict=True)}
     if args.baseline:
         binaries["baseline"] = args.baseline.resolve(strict=True)
     env = dict(os.environ, RAYON_NUM_THREADS=str(args.threads))
-    report = dict(host=platform.system(), arch=platform.machine(),
+    versions = {k: subprocess.check_output([v, "--version"], text=True).strip()
+                for k, v in binaries.items()}
+    report = dict(host=platform.system(), arch=platform.machine(), versions=versions,
                   cpus=os.cpu_count(), rayon=args.threads, size=args.size,
                   binaries={k: digest(v) for k, v in binaries.items()},
-                  scenes={s: digest(ROOT / "examples" / s) for s in SCENES},
+                  scenes={s.name: digest(s) for s in SCENES},
                   runs={k: [] for k in binaries})
     if args.keep:
         args.keep.mkdir(parents=True)
@@ -131,24 +146,37 @@ def main():
                 work = root / f"{key}-{i}"
                 work.mkdir()
                 for scene in SCENES:
-                    (work / scene).write_bytes((ROOT / "examples" / scene).read_bytes())
+                    (work / scene.name).write_bytes(scene.read_bytes())
                 rows = run(binaries[key], work, env, args.size)
                 report["runs"][key].append(rows)
                 if args.keep:
                     (root / "results.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
                 print(f"Round {i+1} {key} complete", flush=True)
 
-    print("executable  case           median_ms    min_ms    max_ms   cmds  stdout_B   disk_B")
-    for name, reference in report["runs"]["fx"][0].items():
+    reference = report["runs"]["fx"][0]
+    for key, runs in report["runs"].items():
+        for row in runs:
+            for case, result in row.items():
+                if result["artifacts"] != reference[case]["artifacts"]:
+                    raise RuntimeError(f"different artifact hashes for {case} ({key})")
+
+    print("executable  case           median_ms    min_ms    max_ms   cmds    stdout_B        disk_B")
+    seeks = [name for name in reference if name.startswith("jet_") and name not in ("jet_0", "jet_1")]
+    cases = {name: [name] for name in reference if name not in seeks}
+    cases["jet_seeks"] = seeks
+
+    def span(values):
+        lo, hi = min(values), max(values)
+        return str(lo) if lo == hi else f"{lo}-{hi}"
+
+    for name, group in cases.items():
         for key, runs in report["runs"].items():
-            rows = [r[name] for r in runs]
-            if any(row["artifacts"] != reference["artifacts"] for row in rows):
-                raise RuntimeError(f"different artifact hashes for {name} ({key})")
+            rows = [r[case] for r in runs for case in group]
             ms = [row["ms"] for row in rows]
-            row = rows[0]
-            disk = sum(n for n, _ in row["artifacts"].values())
+            disk = span([sum(n for n, _ in row["artifacts"].values()) for row in rows])
+            stdout = span([row["stdout_bytes"] for row in rows])
             print(f"{key:10}  {name:12} {statistics.median(ms):10.2f} {min(ms):9.2f}"
-                  f" {max(ms):9.2f} {len(row['commands']):6} {row['stdout_bytes']:9} {disk:8}")
+                  f" {max(ms):9.2f} {len(rows[0]['commands']):6} {stdout:>11} {disk:>13}")
 
 
 if __name__ == "__main__":

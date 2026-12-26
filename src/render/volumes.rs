@@ -1,4 +1,5 @@
 use super::*;
+use rayon::prelude::*;
 use std::{
     fs::{self, File},
     io::BufReader,
@@ -16,6 +17,92 @@ pub(super) struct FlowKey {
     duration: f32,
     wind: f32,
     turbulence: f32,
+}
+
+impl FlowKey {
+    fn for_layer(l: &Layer) -> Result<Self> {
+        if !(32..=256).contains(&l.grid) {
+            return Err("fluid grid must be 32..256".into());
+        }
+        Ok(Self {
+            kind: l.kind,
+            seed: l.seed,
+            resolution: l.grid,
+            duration: l.duration,
+            wind: l.wind,
+            turbulence: l.turbulence,
+        })
+    }
+
+    fn build(self) -> Flow {
+        Flow::new(Config {
+            mode: match self.kind {
+                Kind::Fire => Mode::Fire,
+                Kind::Smoke => Mode::Smoke,
+                _ => Mode::Ink,
+            },
+            resolution: self.resolution,
+            seed: self.seed,
+            duration: self.duration,
+            wind: self.wind,
+            turbulence: self.turbulence,
+        })
+    }
+}
+
+fn reserve_cells(res: &mut Resources, needed: usize) {
+    let held: usize = res
+        .flows
+        .values()
+        .map(|(k, _)| k.resolution * k.resolution)
+        .sum();
+    if held + needed > crate::scene::MAX_FLOW_CELLS {
+        res.flows.clear();
+    }
+}
+
+/// Advance independent grids in the current pool. Rasterization stays in
+/// authored order. Masked layers may be skipped, so leave them demand-driven.
+pub(super) fn prepare_flows(scene: &Scene, time: f32, res: &mut Resources) -> Result<()> {
+    let mut active = Vec::new();
+    let mut cells = 0;
+    for l in &scene.layers {
+        if matches!(l.kind, Kind::Smoke | Kind::Fire | Kind::Ink)
+            && l.visible
+            && l.force > 0.
+            && l.mask.is_none()
+            && time >= l.start
+            && time < l.end()
+            && Brush::evaluate(l, time).opacity() > 0.
+        {
+            active.push((l, FlowKey::for_layer(l)?));
+            cells += l.grid * l.grid;
+        }
+    }
+    if active.len() < 2 || rayon::current_num_threads() == 1 {
+        return Ok(());
+    }
+    if cells > crate::scene::MAX_FLOW_CELLS {
+        return Err("too many simultaneous fluid cells".into());
+    }
+    let pending: Vec<_> = active
+        .into_iter()
+        .map(|(l, key)| {
+            let (id, flow) = match res.flows.remove_entry(&l.id) {
+                Some((id, (prev, flow))) if prev == key => (id, Some(flow)),
+                _ => (l.id.clone(), None),
+            };
+            (id, key, flow, time - l.start)
+        })
+        .collect();
+    reserve_cells(res, cells);
+    res.flows
+        .par_extend(pending.into_par_iter().map(|(id, key, saved, seconds)| {
+            let mut flow = saved.unwrap_or_else(|| key.build());
+            flow.seek(seconds);
+            (id, (key, flow))
+        }));
+    Ok(())
 }
 
 pub struct Texture {
@@ -95,15 +182,16 @@ fn sample(data: &[[f32; 4]], n: usize, x: f32, y: f32) -> Vec4 {
         .lerp(at(i, l).lerp(at(k, l), ux), uv.y - j as f32)
 }
 
-/// The depth/mask test is independent of the field value. Discard occluded
-/// samples before interpreting the expression, then shade eight at a time.
+/// Depth and mask tests are independent of the expression. Batch only
+/// surviving pixels, keeping scratch space bounded even at export sizes.
 fn field(c: &mut Canvas, b: &Brush, prog: &strike_field::Program) {
     #[derive(Default)]
     struct Block {
         x: [f32; 8],
         y: [f32; 8],
-        depth: [f32; 8],
-        pixel: [usize; 8],
+        coverage: [f32; 8],
+        pixel: [u32; 8],
+        values: [f32; 8],
         len: usize,
     }
 
@@ -111,40 +199,53 @@ fn field(c: &mut Canvas, b: &Brush, prog: &strike_field::Program) {
         return;
     }
     let seed = (b.l.seed % 65536) as f32;
-    let emit = |c: &mut Canvas, block: &Block| {
-        let values = prog.eval8(block.x, block.y, b.t, seed);
-        for (n, &value) in values[..block.len].iter().enumerate() {
-            if value <= 0. {
-                continue;
+    let flush = |c: &mut Canvas, blocks: &mut [Block]| {
+        let evaluate = |block: &mut Block| {
+            block.values = prog.eval8(block.x, block.y, b.t, seed);
+        };
+        if blocks.len() >= 256 {
+            blocks.par_iter_mut().with_min_len(64).for_each(evaluate);
+        } else {
+            blocks.iter_mut().for_each(evaluate);
+        }
+        for block in blocks {
+            for (n, &value) in block.values[..block.len].iter().enumerate() {
+                if value <= 0. {
+                    continue;
+                }
+                let alpha = value.min(1.);
+                let color = if b.rgb == b.accent {
+                    b.rgb
+                } else {
+                    b.rgb.lerp(b.accent, alpha)
+                };
+                c.blend_pixel(
+                    block.pixel[n] as usize,
+                    color * value.clamp(1., 128.),
+                    alpha * block.coverage[n],
+                );
             }
-            let alpha = value.min(1.);
-            let color = if b.rgb == b.accent {
-                b.rgb
-            } else {
-                b.rgb.lerp(b.accent, alpha)
-            };
-            c.put(
-                block.pixel[n],
-                block.depth[n],
-                color * value.clamp(1., 128.),
-                alpha,
-            );
         }
     };
+    let mut blocks = Vec::new();
     let mut block = Block::default();
     let mut sample = |c: &mut Canvas, i: usize, z: f32, uv: Vec2| {
-        if c.coverage(i, z) <= 0. {
+        let coverage = c.coverage(i, z);
+        if z < 0.05 || coverage <= 0. {
             return;
         }
         let n = block.len;
         block.x[n] = uv.x;
         block.y[n] = uv.y;
-        block.depth[n] = z;
-        block.pixel[n] = i;
+        block.coverage[n] = coverage;
+        block.pixel[n] = i as u32;
         block.len += 1;
         if block.len == 8 {
-            emit(c, &block);
-            block.len = 0;
+            blocks.push(std::mem::take(&mut block));
+            if blocks.len() == 2048 {
+                flush(c, &mut blocks);
+                blocks.clear();
+            }
         }
     };
     if b.l.plane == Plane::Face {
@@ -161,8 +262,9 @@ fn field(c: &mut Canvas, b: &Brush, prog: &strike_field::Program) {
         });
     }
     if block.len != 0 {
-        emit(c, &block);
+        blocks.push(block);
     }
+    flush(c, &mut blocks);
 }
 
 pub fn paint(c: &mut Canvas, b: &Brush, res: &mut Resources, base: &Path) -> Result<()> {
@@ -224,43 +326,11 @@ pub fn paint(c: &mut Canvas, b: &Brush, res: &mut Resources, base: &Path) -> Res
             });
         }
         _ => {
-            if !(32..=256).contains(&l.grid) {
-                return Err("fluid grid must be 32..256".into());
-            }
-            let key = FlowKey {
-                kind: l.kind,
-                seed: l.seed,
-                resolution: l.grid,
-                duration: l.duration,
-                wind: l.wind,
-                turbulence: l.turbulence,
-            };
+            let key = FlowKey::for_layer(l)?;
             if res.flows.get(&l.id).is_none_or(|(k, _)| *k != key) {
                 res.flows.remove(&l.id);
-                if res
-                    .flows
-                    .values()
-                    .map(|(k, _)| k.resolution * k.resolution)
-                    .sum::<usize>()
-                    + l.grid * l.grid
-                    > crate::scene::MAX_FLOW_CELLS
-                {
-                    res.flows.clear()
-                }
-                let mode = match l.kind {
-                    Kind::Fire => Mode::Fire,
-                    Kind::Smoke => Mode::Smoke,
-                    _ => Mode::Ink,
-                };
-                let flow = Flow::new(Config {
-                    mode,
-                    seed: l.seed,
-                    resolution: l.grid,
-                    duration: l.duration,
-                    wind: l.wind,
-                    turbulence: l.turbulence,
-                });
-                res.flows.insert(l.id.clone(), (key, flow));
+                reserve_cells(res, l.grid * l.grid);
+                res.flows.insert(l.id.clone(), (key, key.build()));
             }
             let data = res.flows.get_mut(&l.id).unwrap().1.seek(b.seconds);
             let offset = Vec3::from_array(c.cam.up()) * b.angle.cos()

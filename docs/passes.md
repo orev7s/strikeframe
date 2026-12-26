@@ -1,17 +1,17 @@
 # Durable passes
 
-Use `fx run` to execute a plan locally. Each pass publishes its files and flushes one JSON line. Open `preview` to review the result. The [example plan](../examples/strike.plan) starts with a timeline, edits the impact, then delivers an AVI, the mix and separate sound layers.
+Use `fx run` when you want to review a series of edits or recover work after an interruption. The [example plan](../examples/strike.plan) checks a timeline, changes the impact, then publishes an AVI, a master WAV and separate sound layers. Direct exports and `fx session` do not create recovery checkpoints.
 
 ## Choose how to continue
 
-Run straight through, or leave time to look at each result.
+Run all passes automatically, or add time to inspect each result before the next pass starts. Each run needs a fresh output directory.
 
 ```sh
 fx run examples/strike.plan -o cuts
 fx run examples/strike.plan -o timed --delay-ms 1500
 ```
 
-For explicit approval, use a fresh directory and run each command separately. Stop at any checkpoint for as long as you need. The process exits after each pass, so the terminal can close.
+For explicit approval, run these commands one at a time. Open the reported `preview` before each approval. The process exits at each gate, including the final one. You can close the terminal and come back later.
 
 ```sh
 fx run examples/strike.plan -o review --manual
@@ -21,9 +21,11 @@ fx approve review impact
 fx approve review deliver
 ```
 
-Use the exact pass name in `approve`. An approval accepts the evidence just shown. Optional repeated `-s` edits apply once, starting with the following pass. The scene compiler checks the edits and the planned changes before saving approval. Later `set` commands can change the same keys. A stale name, an invalid edit or edits on the final approval leave the gate closed. The final approval returns `done`.
+Use the exact name of the waiting pass. Repeated `-s ID.KEY=VALUE` edits take effect together starting with the **next** pass. Later `set` commands can change the same keys. The runner checks the edits, future settings, review times and export constraints before saving consent. A stale name, invalid edit or edit on the final approval leaves the gate closed. After a successful approval, retry interrupted work with `resume`. The last approval returns `done`.
 
-To pause an active run, use Ctrl-C or request a stop from another terminal.
+## Pause and recover
+
+Use Ctrl-C for immediate interruption or request a pause from another terminal.
 
 ```sh
 fx stop cuts
@@ -31,18 +33,20 @@ fx status cuts
 fx resume cuts
 ```
 
-A stop request takes effect between commands, during a delay, or between render or encode frames. Ctrl-C can interrupt immediately. After an interruption or a crash, `resume` retries unfinished work. If a gate is waiting, `resume` shows that same gate. Neither a disconnect nor a timeout grants approval.
+A `stopping` reply acknowledges a request. Wait for `paused` before resuming. The runner checks for stops between commands, during a delay, between export frames and while assembling frames into the output. A long mix, file write or encoder finalization can take time. A pass that finishes first may reach `waiting` or `done`. A stop on an idle job just reports its state.
+
+After a crash, run `fx status DIR` and `fx resume DIR` from any directory using the job path. The OS releases the writer lock when a process exits. Resume ignores stale stop requests and verifies the snapshot and committed work. At a gate it displays the same result. A timeout, broken pipe, disconnect or resume never grants approval.
 
 ## Write a plan
 
-Use one UTF-8 line per command, up to 1 MiB per plan. The first command is `input FILE.fx`. Resolve the scene relative to the plan, or to the working directory when reading the plan from stdin. Resolve assets relative to the scene.
+A UTF-8 plan has one command per line. The first command is `input FILE.fx`. Resolve the scene relative to the plan, or to the working directory for stdin. Resolve assets relative to the scene. Each text file has a 1 MiB limit.
 
 ```sh
 fx new strike -o shot.fx
 fx run - -o takes --manual <<'PLAN'
 input shot.fx
 pass shape
-  check
+  check --ids
   frame -a hit -o "first contact.png"
   compare -s blade.width=.6 -a hit,hit+4f
 pass motion
@@ -54,24 +58,40 @@ pass delivery
 PLAN
 ```
 
-* Name each nonempty pass once. Use up to 64 ASCII letters, digits, underscores and hyphens. Start with a letter, digit or underscore.
-* Use `check`, `frame`, `sheet`, `inspect`, `compare -s`, `audio`, `render`, `sequence` or `atlas` with their usual options. Omit the scene argument. Use `fx help COMMAND` for option details. Give each option and value as separate words. Quote spaces, use `//` for comments, and keep shell syntax outside the plan.
-* `set ID.KEY=VALUE ...` changes the working scene for all later commands. A command's own `-s ID.KEY=VALUE` applies only to that command. For comparisons, `-s` supplies the second version.
-* Outputs get their own numbered command directories. Omit `-o` for a default name or specify a plain filename or directory name. The same rule applies to `--stems`. No output paths, overwrites, shell commands or in-place edits.
-* The last frame, sheet or review is the pass preview. When needed, a small automatic sheet shows the latest edit or delivery. An audio pass can show the sound chart. To control exactly what gets reviewed, end the pass with `frame`, `sheet` or `inspect`.
+Name each nonempty pass once. Use up to 64 ASCII letters, digits, underscores and hyphens. Start with a letter, digit or underscore. Separate options and values with spaces. Quote names containing spaces. Use `//` for comments. Plans never invoke a shell.
+
+| Plan command | Options and defaults |
+| --- | --- |
+| `set` | One or more `ID.KEY=VALUE` edits persist in the job. Use `~` as the value to remove an explicit setting. |
+| `check` | `--ids`, `--audio`. The summary is in `result.json`. |
+| `frame` | One `-a TIME`, default output `frame.png`. |
+| `sheet`, `inspect`, `compare -s` | Up to 64 times with `-a`, including ranges like `28f..32f`. Default outputs are `sheet.png`, `review` and `delta`. Comparison edits affect version B. |
+| `audio` | Master `mix.wav` and optional `--stems DIR`. |
+| `render` | Default `movie.avi`. Use `--silent` to omit sound. See `fx help render` for formats and optional encoders. |
+| `sequence`, `atlas` | Default directories `frames` and `atlas`. Both include a manifest and accept `--wav`. Atlas uses transparent tiles, defaults to 192×128, accepts `--columns` and `--padding`, and fits within 8192×8192. |
+
+Omit the scene argument. Each command except `set` accepts temporary `-s` edits. Visual commands accept `--size`, `--reverse`, `--transparent`, `--samples` and `--shutter`. See `fx help COMMAND` for units. Use direct commands or a session for `check --show` and `compare --all-frames`.
+
+Each command gets a numbered directory. Use `-o NAME` for a different product name. Supply a plain file or directory name, including for stems. Output paths, overwrites and in-place edits are excluded.
 
 ## Read results from an agent
 
-Read stdout one JSON object per line. The absolute `preview` points to a PNG. Resolve each name in `artifacts` against the absolute pass `dir`. The `pass` field names the latest completed pass and `next` names the upcoming or active pass. A waiting result includes a POSIX-quoted `approve` command. Code can directly pass `["approve", job_directory, result.pass]` as arguments to `fx` after review. Treat repeated reports of the same pass as one result.
+Automatic runs flush one JSON line per completed pass. `--delay-ms` starts after the line is flushed, and a restart honors the remaining wall-clock delay. Choose either a delay or `--manual`. A pause can add a status line. A crash at the output boundary can replay a result. Identify a pass by job and pass name.
 
-`fx status DIR` shows progress without starting a runner. During a render, `frames` counts saved PNGs, `total` gives the frame count and `spool` locates them. Encoding can still be running when the counts match. A paused or failed job includes a `resume` command. Execution errors go to stderr as JSON with a failing exit code.
+* `pass` is the latest completed pass. Its files remain visible during later work. `next` names the upcoming or active pass. `command`, `line` and `completed_steps` locate work within it.
+* `preview` is an absolute PNG path. The last frame, sheet, inspection or comparison after the last persistent edit wins. Without one, the runner adds a small sheet or audio review. A delivery after an explicit review keeps that review visible.
+* `scene` is the absolute path to the working scene at that checkpoint, excluding temporary overrides. Reuse it for another plan. For an exact one-off variant open the command's `scene.fx`. Its `result.json` uses paths relative to the command directory.
+* Resolve `artifacts` and optional `review`, `mix` and `manifest` against the absolute pass `dir`. Check `flags`, `peak_db`, `limited_frames` and `truncated` when present. A fresh `fx status DIR` after completion returns the same final index.
+* At `waiting`, pass the arguments `["approve", job_directory, result.pass]` to `fx` after review. The `approve` string is POSIX-quoted. A `paused` or `failed` result includes a `resume` command. Execution errors go to stderr as JSON with a failing exit code.
 
-For details, read each command's `result.json`. Paths there are relative to that command's directory. Its `scene.fx` is the exact working scene for that operation, including any temporary overrides, with paths to the job's copied assets. You can use that file as input to a new plan. For a different plan or a new asset, start a fresh job and keep the previous review intact.
+## Storage and recovery boundaries
 
-## Recovery boundaries
+Keep each job on a local filesystem with file locks and atomic rename. A run becomes resumable when initialization publishes the job directory. If interrupted earlier, repeat the original run. One writer can run per job. Independent jobs use independent locks.
 
-* Keep the job on a local filesystem with locking and atomic rename. Start with a new directory. One process owns the write lock, which the OS releases on exit. A run is resumable once initialization publishes the job directory. If interrupted before then, run the original plan again.
-* Initialization copies the plan, scene and referenced assets, including planned variants. Later changes to the originals have no effect. Approval edits can only refer to assets already in the snapshot. Resume and approval verify copied inputs and committed outputs. On damage, restore the named file from a backup or start a new job. Treat the job directory as private working data. Checksums detect accidental corruption.
-* A command commits its whole directory at once. An interrupted command can restart. A completed directory whose cursor update was interrupted is verified and adopted. Sequences, atlases, audio, sheets and inspection bundles use this command boundary.
-* `render` additionally saves checksummed PNGs under `frames-NNN`. Resume reuses valid frames, redraws incomplete or damaged ones and can restart encoding without redrawing the scene. Keep space for both PNGs and the movie. After completion the spool can be removed if the frames are no longer needed.
-* Delays start after the result line flushes. Restarting during a delay honors the remaining wall-clock time. A crash at the output boundary can replay a result. Use the same build and platform for reproducible recovery. Optional external encoders may vary across runs.
+Initialization copies the plan, scene and referenced assets, including files needed by planned edits. Plate snapshots are limited to 4,096 PNGs and 4 GiB across edits. Original files may then move or change. Approvals can only use assets and plate frames already copied. Keep the job private and restore damaged inputs or committed products from backup. Checksums detect accidental damage. Use a fresh job to change the plan or introduce assets.
+
+Each command publishes its entire directory at once. If the process dies before recording completion, resume verifies and adopts the published result. An unfinished check, edit, frame, sheet, inspection, comparison or audio command can restart as a unit.
+
+**Movies, sequences and atlases also recover individual frames.** `status` reports `frames`, `total` and the absolute `spool` path under `frames-NNN`. The progress count can trail a just-saved frame. Resume checks each PNG and its marker, reuses intact frames, repairs missing or damaged ones and can restart assembly even when the counts match. A missing progress directory or mismatched job identity stops recovery. See `reused_frames` and `repaired_frames` in the command's final `result.json`.
+
+Budget for copied assets, the lossless PNGs, final products and temporary writes. Sequences use hard links to identical spool files when possible and copy otherwise. Treat both as read-only. Once the job is done, unneeded spool directories can be removed while retaining the published files. Use the same build and platform for reproducible recovery. External encoders may vary between runs.

@@ -44,6 +44,7 @@ pub struct Flow {
     snapshots: Vec<Vec<solver::Cell>>,
     step: usize,
     pixels: Vec<[f32; 4]>,
+    shaded_at: Option<f32>,
 }
 
 impl Flow {
@@ -61,6 +62,7 @@ impl Flow {
             grid,
             step: 0,
             pixels: vec![[0.0; 4]; n * n],
+            shaded_at: None,
         }
     }
 
@@ -68,6 +70,12 @@ impl Flow {
     /// RGB is scene-linear, straight (unassociated) and may exceed 1 for fire.
     /// Alpha is in [0, 1]. Times outside the clip return transparent black.
     pub fn seek(&mut self, seconds: f32) -> &[[f32; 4]] {
+        // A repeated sample (e.g. a color edit) has the same immutable
+        // simulation inputs and interpolation weights.
+        if self.shaded_at == Some(seconds) {
+            return &self.pixels;
+        }
+        self.shaded_at = Some(seconds);
         let t = seconds / self.config.duration;
         let n = self.config.resolution;
         if n < 8 || !(t > 0.0 && t < 1.0 && seconds > 0.0) {

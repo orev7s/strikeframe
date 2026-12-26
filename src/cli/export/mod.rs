@@ -101,9 +101,14 @@ impl Export {
     }
 
     fn direct(self, engine: &mut Engine, s: &Scene) -> Result<Value> {
-        if self.view.bg == Backdrop::Plate && let Some(plate) = &s.plate {
-            plate.preflight(&s.base)?;
-        }
+        let mut checked;
+        let s = if self.view.bg == Backdrop::Plate && let Some(plate) = &s.plate {
+            checked = s.clone();
+            checked.plate = Some(plate.checked(&s.base)?);
+            &checked
+        } else {
+            s
+        };
         self.write(engine, s)?.ok_or_else(|| "export stopped".into())
     }
 }

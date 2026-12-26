@@ -7,6 +7,8 @@ mod paths;
 mod plate;
 pub use plate::checked_plate_png;
 mod post;
+#[cfg(test)]
+mod regression;
 mod surfaces;
 mod volumes;
 
@@ -19,7 +21,7 @@ use std::{
     f32::consts::{PI, TAU},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::OnceLock,
+    sync::{Arc, Mutex, OnceLock},
 };
 use strike_flow::Flow;
 use strike_stage::{Camera, Stage};
@@ -94,10 +96,11 @@ impl Plate {
                 (w * h) as usize
             ],
         };
-        let clean = if view.bg == Backdrop::Plate {
-            Vec::new()
-        } else {
-            post::encode(&colors, view.bg)
+        let clean = match view.bg {
+            Backdrop::Plate => Vec::new(),
+            Backdrop::Clear => vec![0; colors.len() * 4],
+            Backdrop::Solid(_) => post::encode(&colors[..1], view.bg).repeat(colors.len()),
+            _ => post::encode(&colors, view.bg),
         };
         Self {
             cam,
@@ -110,6 +113,22 @@ impl Plate {
             bg: view.bg,
             reverse: view.reverse,
         }
+    }
+
+    fn matches(&self, view: View) -> bool {
+        self.size == view.size && self.bg == view.bg && self.reverse == view.reverse
+    }
+
+    // Use allocation capacities so a large render never pins a second
+    // full-resolution set of geometry buffers between previews.
+    fn cacheable_stage(&self) -> bool {
+        let Some(s) = &self.stage else { return false };
+        let bytes = self.colors.capacity() * size_of::<Vec4>()
+            + self.clean.capacity()
+            + s.depth.capacity() * size_of::<f32>()
+            + (s.world.capacity() + s.normal.capacity() + s.rgb.capacity()) * size_of::<[f32; 3]>()
+            + s.object.capacity();
+        bytes <= 32 << 20
     }
 
     fn object_ids(&self, blocky: bool) -> &[u8] {
@@ -126,27 +145,75 @@ struct Resources {
     flows: HashMap<String, (volumes::FlowKey, Flow)>,
     images: HashMap<PathBuf, volumes::Texture>,
 }
+/// A two-entry cache for immutable procedural stages. Each entry retains at
+/// most 32 MiB of pixel buffers. Images, source files, and effects stay private
+/// to each engine. Clone this handle to reuse views across independent jobs.
+#[derive(Default, Clone)]
+pub struct StageCache(Arc<Mutex<Vec<Arc<Plate>>>>);
+
+impl StageCache {
+    fn get(&self, view: View) -> Arc<Plate> {
+        if !view.bg.is_stage() {
+            return Arc::new(Plate::new(view));
+        }
+        let lookup = |entries: &mut Vec<Arc<Plate>>| {
+            let i = entries.iter().position(|p| p.matches(view))?;
+            let entry = entries.remove(i);
+            entries.push(entry.clone());
+            Some(entry)
+        };
+        if let Some(entry) = lookup(&mut self.0.lock().unwrap()) {
+            return entry;
+        }
+
+        // Never hold the lock across nested Rayon work. Simultaneous cold
+        // misses can render independently, then converge on one allocation.
+        let stage = Arc::new(Plate::new(view));
+        if !stage.cacheable_stage() {
+            return stage;
+        }
+        let mut entries = self.0.lock().unwrap();
+        if let Some(entry) = lookup(&mut entries) {
+            return entry;
+        }
+        if entries.len() == 2 {
+            entries.remove(0);
+        }
+        entries.push(stage.clone());
+        stage
+    }
+}
+
 #[derive(Default)]
 pub struct Engine {
-    plate: Option<Plate>,
+    plate: Option<Arc<Plate>>,
+    stages: StageCache,
     resources: Resources,
 }
 impl Engine {
     pub fn new() -> Self {
         Self::default()
     }
+    /// Use a cache shared with other engines in the same batch.
+    pub fn with_stage_cache(stages: StageCache) -> Self {
+        Self {
+            stages,
+            ..Self::default()
+        }
+    }
     pub fn clear(&mut self) {
-        *self = Self::new()
+        // Other engines can safely keep using immutable stages.
+        self.plate = None;
+        self.resources = Resources::default();
+        if Arc::strong_count(&self.stages.0) == 1 {
+            self.stages.0.lock().unwrap().clear();
+        }
     }
     fn prepare(&mut self, view: View) -> Result<()> {
         view.validate()?;
-        if self
-            .plate
-            .as_ref()
-            .is_none_or(|p| p.size != view.size || p.bg != view.bg || p.reverse != view.reverse)
-        {
+        if self.plate.as_ref().is_none_or(|p| !p.matches(view)) {
             self.plate = None;
-            self.plate = Some(Plate::new(view))
+            self.plate = Some(self.stages.get(view));
         }
         Ok(())
     }
@@ -165,7 +232,8 @@ impl Engine {
         self.prepare(view)?;
         let p = self.plate.as_mut().unwrap();
         if view.bg == Backdrop::Plate {
-            p.load(scene, time)?;
+            // Only generated stages can be shared.
+            Arc::get_mut(p).unwrap().load(scene, time)?;
         }
         Ok(&p.clean)
     }
@@ -217,7 +285,9 @@ impl Engine {
             }
         }
         let rgba = post::finish(buf, p, scene.bloom);
-        if view.bg == Backdrop::Plate && let Some(config) = &scene.plate {
+        if view.bg == Backdrop::Plate
+            && let Some(config) = &scene.plate
+        {
             return Ok(p.composite(config, time / scene.duration, rgba));
         }
         Ok(rgba)
@@ -256,8 +326,11 @@ impl Metrics {
                     .max(a[1].abs_diff(b[1]))
                     .max(a[2].abs_diff(b[2]))
             } else {
-                let visible = |p: &[u8; 4], k: usize| (u16::from(p[k]) * u16::from(p[3]) + 127) / 255;
-                (0..3).fold(a[3].abs_diff(b[3]), |d, k| d.max(visible(a, k).abs_diff(visible(b, k)) as u8))
+                let visible =
+                    |p: &[u8; 4], k: usize| (u16::from(p[k]) * u16::from(p[3]) + 127) / 255;
+                (0..3).fold(a[3].abs_diff(b[3]), |d, k| {
+                    d.max(visible(a, k).abs_diff(visible(b, k)) as u8)
+                })
             };
             energy += d as u64;
             if d >= 8 {
@@ -344,6 +417,7 @@ impl<'a> Brush<'a> {
 
 fn draw(scene: &Scene, plate: &Plate, res: &mut Resources, time: f32) -> Result<Vec<Vec4>> {
     use Kind::*;
+    volumes::prepare_flows(scene, time, res)?;
     let mut c = Canvas::new(plate);
     let mut masks = HashMap::<&str, Rc<Vec<f32>>>::new();
     let mut last_use = HashMap::new();

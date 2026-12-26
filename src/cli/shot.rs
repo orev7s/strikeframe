@@ -18,6 +18,9 @@ pub(super) struct Shot {
     pub path: PathBuf,
     pub doc: Document,
     pub scene: Scene,
+    // An override can select a different directory or a subset of the input.
+    // Keep the file's plate and the session's active plate safe from --force.
+    input_plates: Vec<scene::Plate>,
 }
 
 impl Shot {
@@ -33,7 +36,15 @@ impl Shot {
             .read_to_string(&mut text)
             .map_err(|e| at(path, e))?;
         let doc = Document::parse(&text).map_err(|e| at(path, e))?;
-        Self::compile(path, &doc, edits)
+        let mut shot = Self::compile(path, &doc, edits)?;
+        // An edit is allowed to repair an invalid scene.
+        if !edits.is_empty()
+            && doc.rows.iter().any(|r| r.kind == "plate")
+            && let Ok(original) = Scene::compile(&doc, parent(path))
+        {
+            shot.input_plates.extend(original.plate);
+        }
+        Ok(shot)
     }
 
     pub fn compile(path: &Path, doc: &Document, edits: &[String]) -> Result<Self> {
@@ -53,11 +64,15 @@ impl Shot {
             path: path.to_owned(),
             doc,
             scene,
+            input_plates: Vec::new(),
         })
     }
 
     pub fn variant(&self, edits: &[String]) -> Result<Self> {
-        Self::compile(&self.path, &self.doc, edits)
+        let mut shot = Self::compile(&self.path, &self.doc, edits)?;
+        shot.input_plates.extend(self.input_plates.first().cloned());
+        shot.input_plates.extend(self.scene.plate.clone());
+        Ok(shot)
     }
 
     fn asset_paths<'a>(&'a self, base: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
@@ -70,18 +85,30 @@ impl Shot {
             .chain(self.scene.plate.iter().flat_map(move |p| p.files(base)))
     }
 
+    fn protected_assets(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.asset_paths(&self.scene.base).chain(
+            self.input_plates
+                .iter()
+                .filter(|p| {
+                    !self.scene.plate.as_ref().is_some_and(|active| {
+                        active.path == p.path
+                            && active.first == p.first
+                            && active.frames == p.frames
+                    })
+                })
+                .flat_map(|p| p.files(&self.scene.base)),
+        )
+    }
+
     pub fn inputs(&self) -> Vec<PathBuf> {
-        self.asset_paths(&self.scene.base)
+        self.protected_assets()
             .chain(std::iter::once(self.path.clone()))
             .collect()
     }
 
     fn check_assets(&self, base: &Path) -> Result<()> {
         if let Some(p) = &self.scene.plate {
-            p.preflight(base)?;
-            for path in p.files(base) {
-                strikeframe::render::checked_plate_png(&path)?;
-            }
+            p.checked(base)?;
         }
         let mut inspected = HashSet::new();
         for layer in &self.scene.layers {
@@ -110,7 +137,7 @@ impl Shot {
     }
 
     pub fn write(&self, dest: &Write) -> Result<Value> {
-        let mut protect: Vec<_> = self.asset_paths(&self.scene.base).collect();
+        let mut protect: Vec<_> = self.protected_assets().collect();
         let path = if dest.in_place {
             if self.path == Path::new("-") {
                 return Err("cannot patch stdin in place. Use -o FILE.fx".into());
@@ -121,6 +148,9 @@ impl Shot {
             dest.out.as_ref().ok_or("use -o FILE.fx or --in-place")?
         };
         self.check_assets(parent(path))?;
+        if parent(path) != self.scene.base {
+            protect.extend(self.asset_paths(parent(path)));
+        }
         output::save(
             path,
             &self.doc.text(),

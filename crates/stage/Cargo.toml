@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 glam = "0.30"
+rayon = "1"
 
 [dev-dependencies]
 png = "0.18"

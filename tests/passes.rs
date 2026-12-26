@@ -203,6 +203,11 @@ fn auto_batch_uses_native_bundles_and_keeps_overrides_temporary() {
             .unwrap(),
     );
     assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows[0]["mix"],
+        serde_json::json!(Path::new("002-audio/take.wav"))
+    );
+    assert_eq!(ok(root.path(), &["status", "out"]), rows[2]);
     for row in &rows {
         artifacts(row);
     }
@@ -485,7 +490,8 @@ fn stop_during_render_yields_a_resumable_checkpoint() {
 
 #[test]
 fn approvals_preflight_downstream_outputs_without_changing_the_gate() {
-    let root = fixture("pass draft\nframe\npass export\nrender\natlas --columns 1 --size 256x256\n");
+    let root =
+        fixture("pass draft\nframe\npass export\nrender\natlas --columns 1 --size 256x256\n");
     let dir = root.path();
     let first = ok(dir, &["run", "job.plan", "-o", "out", "--manual"]);
     let state = dir.join("out/state.json");
@@ -499,7 +505,11 @@ fn approvals_preflight_downstream_outputs_without_changing_the_gate() {
     assert_eq!(ok(dir, &["approve", "out", "draft"])["state"], "waiting");
 
     for command in ["atlas --columns 0", "sequence --samples 17", "render --wav"] {
-        fs::write(dir.join("bad.plan"), format!("input source.fx\npass draft\nframe\npass deliver\n{command}\n")).unwrap();
+        fs::write(
+            dir.join("bad.plan"),
+            format!("input source.fx\npass draft\nframe\npass deliver\n{command}\n"),
+        )
+        .unwrap();
         assert!(fail(dir, &["run", "bad.plan", "-o", "invalid"]).contains("line 5"));
         assert!(!dir.join("invalid").exists());
     }
@@ -507,19 +517,27 @@ fn approvals_preflight_downstream_outputs_without_changing_the_gate() {
 
 #[test]
 fn pass_index_points_to_the_persistent_scene_and_requested_review() {
-    let root = fixture("pass draft\nframe -s glint.power=.5\npass game\nset tap.pitch=-2\ninspect --size 120x80 -o check\natlas --padding 3 --wav -o game -s scene.size=64x48 -s scene.fps=10\npass alt\nsequence -s scene.fps=10 --transparent\n");
+    let root = fixture(
+        "pass draft\nframe -s glint.power=.5\npass game\nset tap.pitch=-2\ninspect --size 120x80 -o check\natlas --padding 3 --wav -o game -s scene.size=64x48 -s scene.fps=10\npass alt\nsequence -s scene.fps=10 --transparent\n",
+    );
     let dir = root.path();
     let first = ok(dir, &["run", "job.plan", "-o", "out", "--manual"]);
     let base = fs::read_to_string(path(&first["scene"])).unwrap();
     assert_eq!(base, SOURCE);
     let game = ok(dir, &["approve", "out", "draft", "-s", "hit.at=125ms"]);
     let folder = path(&game["dir"]);
-    assert_eq!(path(&game["preview"]), folder.join("002-inspect/check/sheet.png"));
+    assert_eq!(
+        path(&game["preview"]),
+        folder.join("002-inspect/check/sheet.png")
+    );
     assert!(!folder.join("004-sheet").exists());
     for k in ["mix", "review", "manifest"] {
         assert!(folder.join(path(&game[k])).is_file(), "{k}: {game}");
     }
-    assert_eq!(game["mix"], serde_json::json!(Path::new("003-atlas/game/mix.wav")));
+    assert_eq!(
+        game["mix"],
+        serde_json::json!(Path::new("003-atlas/game/mix.wav"))
+    );
     assert!(game["peak_db"].is_number());
     assert_eq!(ok(dir, &["resume", "out"]), game);
     let other = tempfile::tempdir().unwrap();
@@ -527,33 +545,62 @@ fn pass_index_points_to_the_persistent_scene_and_requested_review() {
     let summary = ok(other.path(), &["check", approved.to_str().unwrap()]);
     assert_eq!(summary["marks"]["hit"], 0.125);
     assert_eq!(summary["fps"], 20);
-    assert_eq!(summary["size"], serde_json::json!([96,64]));
+    assert_eq!(summary["size"], serde_json::json!([96, 64]));
     assert!(fs::read_to_string(&approved).unwrap().contains("pitch=-2"));
-    ok(other.path(), &["audio", approved.to_str().unwrap(), "-o", "approved.wav"]);
-    assert!(fs::read(other.path().join("approved.wav")).unwrap() == fs::read(folder.join(path(&game["mix"]))).unwrap());
+    ok(
+        other.path(),
+        &["audio", approved.to_str().unwrap(), "-o", "approved.wav"],
+    );
+    assert!(
+        fs::read(other.path().join("approved.wav")).unwrap()
+            == fs::read(folder.join(path(&game["mix"]))).unwrap()
+    );
     let alt = ok(dir, &["approve", "out", "game", "-s", "hit.at=150ms"]);
-    let current = ok(other.path(), &["check", path(&alt["scene"]).to_str().unwrap()]);
-    assert_eq!(current["fps"],20);
-    assert_eq!(current["marks"]["hit"],0.15);
+    let current = ok(
+        other.path(),
+        &["check", path(&alt["scene"]).to_str().unwrap()],
+    );
+    assert_eq!(current["fps"], 20);
+    assert_eq!(current["marks"]["hit"], 0.15);
 }
 
 #[test]
 fn killed_sprite_exports_reuse_intact_frames_and_match_direct_bundles() {
     for op in ["sequence", "atlas"] {
-        let mut flags = vec!["--reverse", "--samples", "2", "--shutter", ".8", "--wav", "-s", "scene.fps=32"];
+        let mut flags = vec![
+            "--reverse",
+            "--samples",
+            "2",
+            "--shutter",
+            ".8",
+            "--wav",
+            "-s",
+            "scene.fps=32",
+        ];
         if op == "atlas" {
-            flags.extend(["-s", "scene.size=240x160", "--columns", "7", "--padding", "3"]);
+            flags.extend([
+                "-s",
+                "scene.size=240x160",
+                "--columns",
+                "7",
+                "--padding",
+                "3",
+            ]);
         } else {
             flags.extend(["--size", "240x160", "--transparent"]);
         }
-        let root = fixture(&format!("pass first\nframe -a hit\npass game\n{op} {} -o pack\npass later\nframe\n", flags.join(" ")));
+        let root = fixture(&format!(
+            "pass first\nframe -a hit\npass game\n{op} {} -o pack\npass later\nframe\n",
+            flags.join(" ")
+        ));
         let dir = root.path();
         let source = SOURCE.replace("400ms", "1.01s").replace("130ms", "740ms");
         fs::write(dir.join("source.fx"), &source).unwrap();
         let first = ok(dir, &["run", "job.plan", "-o", "out", "--manual"]);
         let proof = fs::read(path(&first["preview"])).unwrap();
         let mut child = fx(dir, &["approve", "out", "first", "-s", "glint.power=.8"])
-            .spawn().unwrap();
+            .spawn()
+            .unwrap();
         let spool = dir.join("out/002-game/frames-001");
         wait_file(&mut child, &spool.join("00005.crc"));
         child.kill().unwrap();
@@ -569,30 +616,40 @@ fn killed_sprite_exports_reuse_intact_frames_and_match_direct_bundles() {
         for i in 0..33 {
             let file = spool.join(format!("{i:05}.png"));
             if file.with_extension("crc").exists() && !(1..=3).contains(&i) {
-                retained.push((file.clone(), file.metadata().unwrap(), fs::read(&file).unwrap()));
+                retained.push((
+                    file.clone(),
+                    file.metadata().unwrap(),
+                    fs::read(&file).unwrap(),
+                ));
             }
         }
-        fs::write(spool.join("00001.png"),b"torn").unwrap();
+        fs::write(spool.join("00001.png"), b"torn").unwrap();
         fs::remove_file(spool.join("00002.png")).unwrap();
-        fs::write(spool.join("00003.crc"),b"[").unwrap();
+        fs::write(spool.join("00003.crc"), b"[").unwrap();
         fs::write(dir.join("out/002-game/.pending/pack"), b"partial").unwrap();
         fs::write(dir.join("source.fx"), "scene unrelated").unwrap();
         let id = spool.join("render.json");
         let original = fs::read(&id).unwrap();
-        fs::write(&id,b"[0,0,0]").unwrap();
+        fs::write(&id, b"[0,0,0]").unwrap();
         assert!(fail(dir, &["resume", "out"]).contains("wrong render spool"));
-        fs::write(&id,original).unwrap();
+        fs::write(&id, original).unwrap();
 
         let elsewhere = tempfile::tempdir().unwrap();
-        let game = ok(elsewhere.path(), &["resume", dir.join("out").to_str().unwrap()]);
+        let game = ok(
+            elsewhere.path(),
+            &["resume", dir.join("out").to_str().unwrap()],
+        );
         assert_eq!(game["state"], "waiting");
-        assert_eq!(game["pass"],"game");
+        assert_eq!(game["pass"], "game");
         assert_eq!(ok(dir, &["resume", "out"]), game);
         assert!(!dir.join("out/003-later").exists());
         assert_eq!(fs::read(path(&first["preview"])).unwrap(), proof);
         for (file, stamp, bytes) in &retained {
             assert!(fs::read(file).unwrap() == *bytes);
-            assert_eq!(file.metadata().unwrap().modified().unwrap(), stamp.modified().unwrap());
+            assert_eq!(
+                file.metadata().unwrap().modified().unwrap(),
+                stamp.modified().unwrap()
+            );
             #[cfg(unix)]
             {
                 use std::os::unix::fs::MetadataExt;
@@ -600,20 +657,228 @@ fn killed_sprite_exports_reuse_intact_frames_and_match_direct_bundles() {
             }
         }
         let export = path(&game["dir"]).join(format!("001-{op}"));
-        let result: Value = serde_json::from_slice(&fs::read(export.join("result.json")).unwrap()).unwrap();
+        let result: Value =
+            serde_json::from_slice(&fs::read(export.join("result.json")).unwrap()).unwrap();
         assert_eq!(result["reused_frames"], retained.len());
-        assert_eq!(result["repaired_frames"],3);
+        assert_eq!(result["repaired_frames"], 3);
         let mut args = vec![op, "source.fx", "-s", "glint.power=.8", "-o", "direct"];
         args.extend(flags);
         fs::write(dir.join("source.fx"), source).unwrap();
         ok(dir, &args);
         let direct = dir.join("direct");
         let saved = export.join("pack");
-        assert_eq!(fs::read_dir(&saved).unwrap().count(), fs::read_dir(&direct).unwrap().count());
+        assert_eq!(
+            fs::read_dir(&saved).unwrap().count(),
+            fs::read_dir(&direct).unwrap().count()
+        );
         for entry in fs::read_dir(direct).unwrap() {
             let entry = entry.unwrap();
-            assert!(fs::read(entry.path()).unwrap() == fs::read(saved.join(entry.file_name())).unwrap(), "mismatch: {}",entry.path().display());
+            assert!(
+                fs::read(entry.path()).unwrap() == fs::read(saved.join(entry.file_name())).unwrap(),
+                "mismatch: {}",
+                entry.path().display()
+            );
         }
-        eprintln!("{op} retained {} intact PNGs and repaired 3. All 33 frames, manifest and WAV match direct output.",retained.len());
+        eprintln!(
+            "{op} retained {} intact PNGs and repaired 3. All 33 frames, manifest and WAV match direct output.",
+            retained.len()
+        );
     }
+}
+
+#[test]
+fn concurrent_probes_cannot_become_runners_or_request_a_spurious_stop() {
+    // A substantial plan keeps the old reader's exclusive lock open long
+    // enough for other processes to observe it, even on a single CPU.
+    let root = fixture(&format!(
+        "pass a\nsequence --size 270x180 --samples 3\n#{}\n",
+        "x".repeat(800_000)
+    ));
+    let dir = root.path();
+    fs::write(dir.join("source.fx"), SOURCE.replace("fps=20", "fps=100")).unwrap();
+    let mut child = fx(dir, &["run", "job.plan", "-o", "job"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let spool = dir.join("job/001-a/frames-001");
+    wait_file(&mut child, &spool.join("00002.crc"));
+    child.kill().unwrap();
+    assert!(!child.wait().unwrap().success());
+    let state = dir.join("job/state.json");
+    let original = fs::read(&state).unwrap();
+    let paused = ok(dir, &["status", "job"]);
+    assert_eq!(paused["state"], "paused");
+
+    let expected = &paused;
+    let start = std::sync::Barrier::new(8);
+    thread::scope(|scope| {
+        for i in 0..8 {
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                for j in 0..4 {
+                    if (i + j) % 4 == 0 {
+                        assert!(
+                            fail(dir, &["approve", "job", "a"]).contains("no pending approval")
+                        );
+                    } else {
+                        let action = if (i + j) % 4 == 1 { "stop" } else { "status" };
+                        assert_eq!(&ok(dir, &[action, "job"]), expected);
+                    }
+                }
+            });
+        }
+    });
+    let stop = dir.join("job/stop");
+    assert!(!stop.exists());
+    assert_eq!(fs::read(&state).unwrap(), original);
+
+    // A request left by abrupt process loss is superseded by one fresh
+    // writer. Status/stop probes must never acquire ownership from it.
+    fs::write(&stop, "stale").unwrap();
+    let mut writer = fx(dir, &["resume", "job"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_file(&mut writer, &spool.join("00006.crc"));
+    let replies = thread::scope(|scope| {
+        let probes: Vec<_> = (0..8)
+            .map(|i| {
+                scope.spawn(move || ok(dir, &[if i % 2 == 0 { "stop" } else { "status" }, "job"]))
+            })
+            .collect();
+        probes
+            .into_iter()
+            .map(|p| p.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert!(replies.iter().any(|s| s["state"] == "stopping"));
+    let stopped = parse_output(writer.wait_with_output().unwrap())
+        .pop()
+        .unwrap();
+    assert_eq!(stopped["state"], "paused");
+    assert_eq!(ok(dir, &["status", "job"]), stopped);
+    assert!(!stop.exists());
+    assert_eq!(ok(dir, &["resume", "job"])["state"], "done");
+}
+
+#[test]
+fn competing_approvals_accept_one_edit_and_only_one_gate() {
+    let root = fixture(
+        "pass one\nframe\npass two\nsequence --size 192x128 --samples 2\npass three\nframe\n",
+    );
+    let dir = root.path();
+    fs::write(dir.join("source.fx"), SOURCE.replace("fps=20", "fps=80")).unwrap();
+    let first = ok(dir, &["run", "job.plan", "-o", "job", "--manual"]);
+    let original = fs::read(path(&first["preview"])).unwrap();
+    let barrier = std::sync::Barrier::new(8);
+    let approvals = thread::scope(|scope| {
+        let attempts: Vec<_> = (0..8)
+            .map(|i| {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    barrier.wait();
+                    if i >= 2 {
+                        let st = ok(dir, &["status", "job"]);
+                        assert!(matches!(st["state"].as_str(), Some("waiting" | "running")));
+                        return None;
+                    }
+                    let edit = format!("hit.at={}ms", 120 + i);
+                    let result = fx(dir, &["approve", "job", "one", "-s", &edit])
+                        .output()
+                        .unwrap();
+                    if !result.status.success() {
+                        let message = String::from_utf8(result.stderr).unwrap();
+                        assert!(
+                            message.contains("already running")
+                                || message.contains("no pending approval")
+                        );
+                        return None;
+                    }
+                    let next = parse_output(result).pop().unwrap();
+                    assert_eq!(next["pass"], "two");
+                    assert_eq!(next["state"], "waiting");
+                    Some((edit, next))
+                })
+            })
+            .collect();
+        attempts
+            .into_iter()
+            .filter_map(|p| p.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(approvals.len(), 1);
+    let (edit, gate) = &approvals[0];
+    assert!(
+        fs::read_to_string(path(&gate["scene"]))
+            .unwrap()
+            .contains(&format!("hit {}", edit.strip_prefix("hit.at=").unwrap()))
+    );
+    assert_eq!(&ok(dir, &["resume", "job"]), gate);
+    assert_eq!(&ok(dir, &["stop", "job"]), gate);
+    assert_eq!(fs::read(path(&first["preview"])).unwrap(), original);
+    assert!(!dir.join("job/003-three").exists());
+    assert!(!dir.join("job/stop").exists());
+}
+
+#[test]
+fn rejected_review_and_stem_edits_never_consume_consent() {
+    let root = fixture(
+        "pass a\nframe\npass b\nframe -a hit+2f\nsheet -a 0,hit+3f\ncompare -s hit.at=120ms -a hit+4f\ninspect -a hit+5f\naudio --stems layers\n",
+    );
+    let dir = root.path();
+    let gate = ok(dir, &["run", "job.plan", "-o", "job", "--manual"]);
+    let state = dir.join("job/state.json");
+    let prior = fs::read(&state).unwrap();
+    for (edit, mismatch) in [
+        ("hit.at=350ms", "hit+2f"),
+        ("hit.at=275ms", "hit+3f"),
+        ("hit.at=225ms", "hit+4f"),
+        ("hit.at=175ms", "hit+5f"),
+        ("tap.mute=true", "no active cues"),
+    ] {
+        let err = fail(dir, &["approve", "job", "a", "-s", edit]);
+        assert!(err.contains(mismatch), "{err}");
+        assert_eq!(fs::read(&state).unwrap(), prior);
+        assert_eq!(ok(dir, &["status", "job"]), gate);
+        assert!(!dir.join("job/002-b").exists());
+    }
+    assert_eq!(
+        ok(dir, &["approve", "job", "a", "-s", "hit.at=125ms"])["state"],
+        "waiting"
+    );
+}
+
+#[test]
+fn automatic_disconnect_replays_a_result_without_repeating_work() {
+    let root = fixture("pass first\nframe -a hit\npass second\nframe -a end\n");
+    let dir = root.path();
+    let mut child = fx(dir, &["run", "-", "-o", "job"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&fs::read(dir.join("job.plan")).unwrap())
+        .unwrap();
+    assert!(!child.wait().unwrap().success());
+    let paused = ok(dir, &["status", "job"]);
+    assert_eq!(paused["state"], "paused");
+    assert_eq!(paused["pass"], "first");
+    assert!(!dir.join("job/002-second").exists());
+    let file = path(&paused["preview"]);
+    let stamp = file.metadata().unwrap().modified().unwrap();
+    let rows = parse_output(fx(dir, &["resume", "job"]).output().unwrap());
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["pass"], "first");
+    assert_eq!(rows[0]["preview"], paused["preview"]);
+    assert_eq!(rows[1]["pass"], "second");
+    assert_eq!(rows[1]["state"], "done");
+    assert_eq!(file.metadata().unwrap().modified().unwrap(), stamp);
+    assert_eq!(ok(dir, &["status", "job"]), rows[1]);
 }

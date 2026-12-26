@@ -115,7 +115,12 @@ impl<'a> Canvas<'a> {
         if alpha <= 0. || z < 0.05 {
             return;
         }
-        let a = (alpha * self.coverage(i, z)).clamp(0., 1.);
+        self.blend_pixel(i, color, alpha * self.coverage(i, z))
+    }
+    /// For batches that have already passed the near, depth and mask tests.
+    #[inline]
+    pub fn blend_pixel(&mut self, i: usize, color: Vec3, coverage: f32) {
+        let a = coverage.clamp(0., 1.);
         if a <= 0. {
             return;
         }

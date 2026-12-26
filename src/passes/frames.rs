@@ -3,7 +3,11 @@
 use super::{Job, Result, disk, plan::Step};
 use crate::cli::Frames;
 use serde_json::Value;
-use std::{fs, io::Cursor, path::{Path, PathBuf}};
+use std::{
+    fs,
+    io::Cursor,
+    path::{Path, PathBuf},
+};
 use strikeframe::{
     render::{Engine, View},
     scene::{self, Scene},
@@ -29,7 +33,11 @@ impl Spool {
             }
         } else {
             if job.state.frames > 0 {
-                return Err(format!("{}: missing frame spool. Restore it before resuming", dir.display()).into());
+                return Err(format!(
+                    "{}: missing frame spool. Restore it before resuming",
+                    dir.display()
+                )
+                .into());
             }
             let stage = scene.base.join(".frames");
             fs::create_dir(&stage)?;
@@ -37,7 +45,12 @@ impl Spool {
             fs::rename(&stage, &dir)?;
             disk::sync(dir.parent().unwrap())?;
         }
-        Ok(Self { dir, stop: job.root.join("stop"), stamp: disk::checksum(&id)?, movie: step.verb == "render" })
+        Ok(Self {
+            dir,
+            stop: job.root.join("stop"),
+            stamp: disk::checksum(&id)?,
+            movie: step.verb == "render",
+        })
     }
 
     fn path(&self, i: u32) -> PathBuf {
