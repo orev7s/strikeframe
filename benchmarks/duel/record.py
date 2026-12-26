@@ -33,6 +33,7 @@ def fixture_ids():
 def portable(s):
     # Normalize the same text the artist receives. No unfiltered child logs in the ledger.
     s = s.replace(str(ROOT), '$ROOT').replace(str(Path.home()), '$HOME')
+    s = re.sub(r"""(?:[$](?:ROOT|HOME)/[^\s"']*?)?[.]work/""", '$LOCAL/', s)
     s = re.sub(r'/(home|Users)/[^/\s"\']+', '$HOME', s)
     return re.sub(r'/tmp/[^/\s"\']+', '$TMP', s)
 
@@ -193,7 +194,7 @@ def main():
     tool, op, *args = sys.argv[1:]
     work = HERE/tool
     src = work/SOURCES[tool]
-    folder = ROOT/'.work'/'duel'/'runs'/tool
+    folder = ROOT/'target'/'duel'/'runs'/tool
     ledger = folder/'events.jsonl'
     if op == 'start':
         folder.mkdir(parents=True)
