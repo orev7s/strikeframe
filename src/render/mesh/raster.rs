@@ -60,8 +60,15 @@ fn project(c: &Canvas, objects: &[Instance]) -> Result<(Vec<Triangle>, Vec<Vec<u
     let mut triangles = Vec::new();
     let mut links = 0;
     for (layer, obj) in objects.iter().enumerate() {
-        for face in &obj.model.faces {
-            let (vertices, n) = clip(c, face.corners.map(|v| obj.pose.transform(v)));
+        let (seconds, tolerance) = obj.brush.l.mesh_time(obj.scene_time);
+        let frame = obj
+            .model
+            .motion
+            .frame(obj.clip, seconds, tolerance)
+            .map_err(|e| format!("{}: {e}", obj.brush.l.id))?;
+        for (i, face) in obj.model.faces.iter().enumerate() {
+            let corners = frame.corners(i, face.corners)?;
+            let (vertices, n) = clip(c, corners.map(|v| obj.pose.transform(v)));
             for k in 2..n {
                 let mut verts = [vertices[0], vertices[k - 1], vertices[k]];
                 let mut screen = verts.map(|v| c.project(v.p));
@@ -418,6 +425,8 @@ mod tests {
         let obj = Instance {
             pose: Pose::new(&model, &brush),
             model: Arc::new(model),
+            clip: None,
+            scene_time: 0.,
             brush,
             opacity: 1.,
             mask: None,

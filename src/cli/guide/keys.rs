@@ -379,10 +379,16 @@ fn visual_key(kind: &str, key: &str) -> Result<String> {
             "xmin,ymin,xmax,ymax in -1..1, min < max. Default -1,-1,1,1. Clips without rescaling."
         }
         "path" if kind == "mesh" => {
-            "Required scene-relative static GLB or geometry OBJ, 32 MiB. GLB supports opaque base color PNGs embedded on TEXCOORD_0, up to 4096 per axis and 16777216 pixels total. Nearest or linear filtering, no mipmaps. Check with fx asset-info PATH. Try examples/mesh/tidefan.glb."
+            "Required scene-relative GLB (static or rigid animation) or geometry OBJ, 32 MiB. GLB supports opaque base color PNGs embedded on TEXCOORD_0, up to 4096 per axis and 16777216 pixels total. Nearest or linear filtering, no mipmaps. Check with fx asset-info PATH. Try examples/mesh/tidefan.glb."
         }
         "path" => "Required scene-relative still PNG. Up to 8192 px/axis and 16777216 pixels.",
         "dissolve" => "0 intact (default) to 1 dissolved. Accepts curves.",
+        "clip" => {
+            "First GLB clip plays by default. Use a zero-based index (clip=0), a unique exact name or clip=off for the rest pose. Digits and off take priority over names. See fx asset-info PATH for clips and seconds. Try examples/mesh/sunwing.glb."
+        }
+        "rate" => {
+            "GLB clip speed .125..8, default 1. Time in clip seconds = (scene time - at) * rate. Last pose holds until layer ends. For contact at 0.8s use at=hit-800ms or rate=2 at=hit-400ms."
+        }
         "rim" => "Mesh grazing emission 0..64, default 0. Accepts curves.",
         _ => return Err(format!("see fx spec {kind},visual for {key}")),
     };

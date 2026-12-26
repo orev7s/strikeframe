@@ -1,5 +1,5 @@
-//! Import an immutable, bounded triangle soup. Positions and normals here are in
-//! the file's scene space, before fitting the object to a Strikeframe layer.
+//! Immutable, bounded triangle soup. Animated GLBs retain node-local vertices.
+//! Static assets bake their transforms once at load time.
 use super::texture::{self, Image, Texture};
 use crate::scene::Result;
 use glam::{Vec2, Vec3};
@@ -13,6 +13,7 @@ use std::{
 };
 
 mod glb;
+pub(super) use glb::animation::Motion;
 mod obj;
 
 const MAX_BYTES: u64 = 32 << 20;
@@ -67,6 +68,7 @@ pub(super) struct Face {
 #[derive(Default)]
 pub(super) struct Model {
     pub faces: Vec<Face>,
+    pub motion: Motion,
     pub materials: Vec<Material>,
     pub images: Vec<Image>,
     pub center: Vec3,
@@ -118,6 +120,9 @@ impl Model {
     }
 
     fn bounds(&self) -> (Vec3, Vec3) {
+        if let Some(bounds) = self.motion.rest_bounds {
+            return bounds;
+        }
         self.faces
             .iter()
             .flat_map(|f| &f.corners)
@@ -186,7 +191,7 @@ fn stamp(path: &Path) -> Result<Stamp> {
     })
 }
 
-/// Inspect a local static binary glTF or Wavefront OBJ using the render loader.
+/// Inspect a local binary glTF or Wavefront OBJ using the render loader.
 pub fn asset_info(path: &Path) -> Result<Value> {
     let (meta, m) = (|| -> Result<_> {
         let meta = stamp(path)?;
@@ -210,6 +215,12 @@ pub fn asset_info(path: &Path) -> Result<Value> {
         "radius_1_scale":1./m.half,
         "hint":"radius=1 centers the mesh and fits its longest axis to 2 world units"
     });
+    if m.motion.rest_bounds.is_some() {
+        result["clips"] = m.motion.info();
+        result["hint"] = json!(
+            "radius fits the rest pose. First clip plays from at and holds. Set clip by zero-based index, exact name or off. See fx spec mesh.rate"
+        );
+    }
     if !m.images.is_empty() {
         let sizes: Vec<_> = m
             .images
@@ -332,7 +343,10 @@ impl Cache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render::{Random, mesh::birth};
+    use crate::render::{
+        Random,
+        mesh::{birth, interpolate},
+    };
 
     #[test]
     fn surface_sampling_follows_true_face_areas() {
@@ -343,7 +357,8 @@ mod tests {
         let mut large = 0;
         let mut centroid = Vec3::ZERO;
         for _ in 0..10000 {
-            let v = birth(&model, &mut rng);
+            let (index, u, w) = birth(&model, &mut rng);
+            let v = interpolate(model.faces[index].corners, u, w);
             assert!(v.p.x >= 0. && v.p.y >= 0.);
             assert!(v.n.abs_diff_eq(Vec3::Z, 1e-6));
             if v.p.z > 0.5 {

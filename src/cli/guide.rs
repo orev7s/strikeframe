@@ -210,7 +210,7 @@ fn visual(k: &str) -> Value {
             "Still PNG relative to scene. radius is half the longest side. dissolve 0..1. Try fx frame shot.fx --transparent -o sigil.png"
         }
         "mesh" => {
-            "Local static GLB or geometry OBJ relative to scene. GLB accepts embedded opaque PNG base color with TEXCOORD_0. See fx spec mesh.path for limits. radius fits half the longest side. angle/pitch/roll animate Y/X/Z in degrees. rim 0..64, count 0..20000 surface sparks, both default 0. blend=over, stage masks only. Use mask=fx1 on a later effect. See fx help asset-info to create shard.obj."
+            "Local GLB or geometry OBJ. GLB accepts opaque PNG base color on TEXCOORD_0 and rigid node animation. First clip plays from at, then holds. Use fx asset-info PATH for clip indices and names, clip=off for rest, rate=2 for double speed. radius fits rest bounds once. angle/pitch/roll animate Y/X/Z in degrees. rim 0..64, count 0..20000 surface sparks, both default 0. blend=over, stage masks only. Use mask=fx1 on a later effect. See fx help asset-info to create shard.obj."
         }
         "warp" => "Distorts earlier layers. Use warp=-2..2 for strength. No tint.",
         _ => "",

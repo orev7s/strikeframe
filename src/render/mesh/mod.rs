@@ -45,6 +45,8 @@ struct Instance<'a> {
     brush: Brush<'a>,
     model: std::sync::Arc<Model>,
     pose: Pose,
+    clip: Option<usize>,
+    scene_time: f32,
     opacity: f32,
     mask: Option<canvas::Mask<'a>>,
     matte: Option<Vec<f32>>,
@@ -97,6 +99,10 @@ pub(super) fn geometry<'a>(
                 l.id
             ));
         }
+        let clip = model
+            .motion
+            .select(l)
+            .map_err(|e| format!("{}: {e}", l.id))?;
         let pose = Pose::new(&model, &b);
         let mask = l.mask.as_deref().map(|name| canvas::Mask::Surface {
             ids: plate.object_ids(scene.bg == Backdrop::Blocky),
@@ -114,6 +120,8 @@ pub(super) fn geometry<'a>(
             brush: b,
             model,
             pose,
+            clip,
+            scene_time: time,
             opacity,
             mask,
             matte,
@@ -137,7 +145,7 @@ pub(super) fn geometry<'a>(
         if l.spill > 0. {
             c.light(b.pos, b.accent, b.r * 2.6, l.spill);
         }
-        sparks(c, &object.model, b);
+        sparks(c, &object.model, object.clip, b).map_err(|e| format!("{}: {e}", l.id))?;
         if c.over_budget() {
             return Err(format!("{}: mesh effects exceed raster work limit", l.id));
         }
@@ -148,13 +156,13 @@ pub(super) fn geometry<'a>(
 
 /// Deterministic area-weighted surface birth. The same barycentrics at two
 /// nearby times give the launch velocity of the actual moving surface.
-fn birth(model: &Model, rng: &mut Random) -> Vertex {
+fn birth(model: &Model, rng: &mut Random) -> (usize, f32, f32) {
     let total = model.faces.last().unwrap().cumulative;
     let sample = f64::from(rng.next()) * total;
     let index = model.faces.partition_point(|f| f.cumulative <= sample);
-    let [a, b, c] = model.faces[index].corners;
-    let u = rng.next().sqrt();
-    let v = rng.next();
+    (index, rng.next().sqrt(), rng.next())
+}
+fn interpolate([a, b, c]: [Vertex; 3], u: f32, v: f32) -> Vertex {
     Vertex {
         p: a.p.lerp(b.p.lerp(c.p, v), u),
         n: a.n.lerp(b.n.lerp(c.n, v), u).normalize_or_zero(),
@@ -162,7 +170,7 @@ fn birth(model: &Model, rng: &mut Random) -> Vertex {
         uv: a.uv.lerp(b.uv.lerp(c.uv, v), u),
     }
 }
-fn sparks(c: &mut Canvas, model: &Model, b: &Brush<'_>) {
+fn sparks(c: &mut Canvas, model: &Model, clip: Option<usize>, b: &Brush<'_>) -> Result<()> {
     let l = b.l;
     for i in 0..l.count {
         let mut rng = Random(
@@ -179,10 +187,17 @@ fn sparks(c: &mut Canvas, model: &Model, b: &Brush<'_>) {
         if earlier.r <= 0. {
             continue;
         }
-        let local = birth(model, &mut rng);
-        let v = Pose::new(model, &earlier).transform(local);
+        let (face, u, w) = birth(model, &mut rng);
+        let point = |seconds: f32, brush: &Brush| -> Result<Vertex> {
+            let vertices =
+                model
+                    .motion
+                    .birth(clip, seconds * l.rate, face, model.faces[face].corners)?;
+            Ok(Pose::new(model, brush).transform(interpolate(vertices, u, w)))
+        };
+        let v = point(start, &earlier)?;
         let dt = 0.003_f32.min(l.duration * 0.01);
-        let next = Pose::new(model, &Brush::evaluate(l, l.start + start + dt)).transform(local);
+        let next = point(start + dt, &Brush::evaluate(l, l.start + start + dt))?;
         let velocity = (next.p - v.p) / dt;
         let outward = v.n * rng.range(0.4, 1.) + Vec3::Y * 0.34;
         let launch = outward * l.speed + velocity.clamp_length_max(l.speed * 1.8) * 0.78;
@@ -202,6 +217,7 @@ fn sparks(c: &mut Canvas, model: &Model, b: &Brush<'_>) {
         c.dot(p, size * 1.2, color * 1.5, fade, false);
         c.dot(p, size * 5., color, fade * 0.14, true);
     }
+    Ok(())
 }
 
 /// Per-pixel visible surface list. One node per mesh layer, after resolving

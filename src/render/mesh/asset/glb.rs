@@ -1,8 +1,10 @@
-//! Static GLB 2.0 subset. All binary ranges are checked before touching any
+//! GLB 2.0 subset. All binary ranges are checked before touching any
 //! element. Buffer URIs are never opened. See docs/meshes.md for the profile.
 use super::*;
 use glam::{Mat3, Mat4, Quat};
 use serde::Deserialize;
+
+pub(super) mod animation;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +24,8 @@ struct Document {
     extensions_used: Vec<String>,
     #[serde(default)]
     extensions_required: Vec<String>,
-    animations: Option<serde::de::IgnoredAny>,
+    #[serde(default)]
+    animations: Vec<animation::Definition>,
     skins: Option<serde::de::IgnoredAny>,
     #[serde(default)]
     images: Vec<ImageDef>,
@@ -87,6 +90,8 @@ struct Accessor {
     normalized: bool,
     count: usize,
     sparse: Option<serde::de::IgnoredAny>,
+    min: Option<Vec<f32>>,
+    max: Option<Vec<f32>>,
 }
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
@@ -210,9 +215,6 @@ impl Surface {
 
 impl Node {
     fn transform(&self) -> Result<Mat4> {
-        if self.skin.is_some() {
-            return Err("skinned nodes unsupported".into());
-        }
         if let Some(m) = self.matrix {
             if self.rotation.is_some()
                 || self.translation.is_some()
@@ -372,7 +374,9 @@ impl Reader<'_> {
             (5125, false, "indices", "SCALAR")
             | (5126, false, "COLOR_0", "VEC3" | "VEC4")
             | (5126, false, "TEXCOORD_0", "VEC2")
-            | (5126, false, "POSITION" | "NORMAL", "VEC3") => 4,
+            | (5126, false, "animation time", "SCALAR")
+            | (5126, false, "rotation", "VEC4")
+            | (5126, false, "POSITION" | "NORMAL" | "translation" | "scale", "VEC3") => 4,
             _ => {
                 return Err(format!(
                     "unsupported {semantic} accessor {id} type {} {}",
@@ -399,6 +403,10 @@ impl Reader<'_> {
             || !valid_range
             || a.byte_offset % bytes != 0
             || v.byte_offset % bytes != 0
+            || (matches!(
+                semantic,
+                "animation time" | "translation" | "rotation" | "scale"
+            ) && (v.byte_stride.is_some() || v.target.is_some()))
             || (indices && v.byte_stride.is_some())
             || (!indices && (stride % 4 != 0 || a.byte_offset % 4 != 0))
             || !(size..=252).contains(&stride)
@@ -419,7 +427,10 @@ impl Reader<'_> {
 
     fn primitive(&self, model: &mut Model, m: Mat4, p: &Primitive) -> Result<()> {
         if p.mode.unwrap_or(4) != 4 || p.targets.is_some() {
-            return Err("expected static TRIANGLES (mode 4), without morph targets".into());
+            return Err(
+                "expected TRIANGLES (mode 4). Bake shape keys into fixed geometry before export"
+                    .into(),
+            );
         }
         let material = match p.material {
             Some(i) if i >= self.doc.materials.len() => return Err(format!("no material {i}")),
@@ -504,8 +515,10 @@ impl Reader<'_> {
         if d.asset.version != "2.0" || d.asset.min_version.as_deref().is_some_and(|v| v != "2.0") {
             return Err("expected glTF 2.0".into());
         }
-        if d.animations.is_some() || d.skins.is_some() {
-            return Err("animations and skins unsupported. Export a static mesh".into());
+        if d.skins.is_some() || d.nodes.iter().any(|n| n.skin.is_some()) {
+            return Err(
+                "skins unsupported. Export rigid object transforms without armatures".into(),
+            );
         }
         for ext in d.extensions_required.iter().chain(&d.extensions_used) {
             if ext != STRENGTH {
@@ -514,13 +527,19 @@ impl Reader<'_> {
                         "unsupported KHR_texture_transform. Bake transforms into TEXCOORD_0".into(),
                     );
                 }
-                return Err(format!("unsupported glTF extension {ext}"));
+                return Err(format!(
+                    "unsupported glTF extension {ext}. Export an uncompressed GLB with ordinary object keys"
+                ));
             }
         }
         if d.nodes.len() > MAX_PARTS || d.meshes.len() > MAX_PARTS || d.materials.len() > 1024 {
             return Err("GLB exceeds 4096 nodes/meshes or 1024 materials".into());
         }
         let mut model = Model::default();
+        let animated = !d.animations.is_empty();
+        if animated {
+            model.motion = self.motion()?;
+        }
         let textures = self.textures(&mut model)?;
         for (i, surface) in d.materials.iter().enumerate() {
             model.materials.push(
@@ -557,10 +576,10 @@ impl Reader<'_> {
         let mut stack = roots
             .into_iter()
             .rev()
-            .map(|i| (i, Mat4::IDENTITY, 1))
+            .map(|i| (i, Mat4::IDENTITY, None, 1))
             .collect::<Vec<_>>();
         let mut seen = vec![false; d.nodes.len()];
-        while let Some((id, parent_transform, depth)) = stack.pop() {
+        while let Some((id, parent_transform, parent_index, depth)) = stack.pop() {
             let node = d.nodes.get(id).ok_or("node index out of range")?;
             if seen[id] || (depth == 1 && parent[id]) || depth > 64 {
                 return Err(format!(
@@ -568,11 +587,13 @@ impl Reader<'_> {
                 ));
             }
             seen[id] = true;
-            let m = parent_transform * node.transform()?;
+            let local = node.transform()?;
+            let m = parent_transform * local;
             let determinant = Mat3::from_mat4(m).determinant();
             if !m.is_finite() || !determinant.is_finite() || determinant.abs() < 1e-24 {
                 return Err(format!("node {id}: invalid or singular transform"));
             }
+            let node_index = animated.then(|| model.motion.push(id, parent_index, node, local));
             if let Some(index) = node.mesh {
                 let mesh = d.meshes.get(index).ok_or("mesh index out of range")?;
                 let first = model.faces.len();
@@ -580,8 +601,11 @@ impl Reader<'_> {
                     return Err(format!("mesh {index} has no primitives"));
                 }
                 for (k, p) in mesh.primitives.iter().enumerate() {
-                    self.primitive(&mut model, m, p)
+                    self.primitive(&mut model, if animated { Mat4::IDENTITY } else { m }, p)
                         .map_err(|e| format!("node {id} mesh {index} primitive {k}: {e}"))?;
+                }
+                if let Some(index) = node_index {
+                    model.motion.bind(model.faces.len(), index);
                 }
                 let fallback = format!("node {id}");
                 model.part(
@@ -592,10 +616,18 @@ impl Reader<'_> {
                     first,
                 )?;
             }
-            stack.extend(node.children.iter().rev().map(|&i| (i, m, depth + 1)));
+            stack.extend(
+                node.children
+                    .iter()
+                    .rev()
+                    .map(|&i| (i, m, node_index, depth + 1)),
+            );
         }
         if no_scene && seen.contains(&false) {
             return Err("node hierarchy contains a cycle".into());
+        }
+        if animated {
+            model.motion.fit(&mut model.faces)?;
         }
         Ok(model)
     }
@@ -910,6 +942,138 @@ mod tests {
                 .err()
                 .unwrap()
                 .contains("signature")
+        );
+    }
+
+    fn animated() -> (Value, Vec<u8>) {
+        let (mut doc, mut bin) = painted();
+        // The two clips share their time and value streams. The second clip
+        // targets the reflected child instead of the parent.
+        for (data, kind) in [
+            (&[0.25f32, 0.75][..], "SCALAR"),
+            (&[1., 2., 3., 5., 4., 3.][..], "VEC3"),
+        ] {
+            let views = doc["bufferViews"].as_array_mut().unwrap();
+            let id = views.len();
+            views.push(json!({"buffer":0,"byteLength":data.len()*4,"byteOffset":bin.len()}));
+            bin.extend(data.iter().flat_map(|v| v.to_le_bytes()));
+            doc["accessors"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"type":kind,"bufferView":id,"count":2,"componentType":5126}));
+        }
+        doc["buffers"][0]["byteLength"] = json!(bin.len());
+        doc["accessors"][5]["min"] = json!([0.25]);
+        doc["accessors"][5]["max"] = json!([0.75]);
+        doc["animations"] = json!([
+            {"name":"Slide","channels":[{"sampler":0,"target":{"node":0,"path":"translation"}}],"samplers":[{"input":5,"output":6}]},
+            {"name":"Step","channels":[{"sampler":0,"target":{"node":1,"path":"scale"}}],"samplers":[{"input":5,"output":6,"interpolation":"STEP"}]}
+        ]);
+        (doc, bin)
+    }
+
+    #[test]
+    fn parent_tracks_and_step_keys_keep_rest_fit_and_textures() {
+        let (doc, bin) = animated();
+        let m = parse(&encoded(&doc, &bin)).unwrap();
+        let corners = |clip, t, i: usize| {
+            m.motion
+                .frame(clip, t, 0.)
+                .unwrap()
+                .corners(i, m.faces[i].corners)
+                .unwrap()
+        };
+        assert_eq!(m.bounds(), (Vec3::new(0., 3., 4.), Vec3::new(7., 4., 4.)));
+        assert_eq!(m.motion.info()[1]["name"], "Step");
+        assert_eq!(m.motion.info()[0]["duration_s"], 0.75);
+        assert_eq!(corners(Some(0), 0., 0)[0].p, Vec3::new(1., 2., 3.));
+        assert_eq!(corners(Some(0), 0.5, 1)[0].p, Vec3::new(7., 3., 3.));
+        assert_eq!(corners(Some(0), 2., 0)[0].p, Vec3::new(5., 4., 3.));
+        assert_eq!(corners(Some(1), 0.74999, 0)[1].p, Vec3::new(3., 3., 4.));
+        assert_eq!(corners(Some(1), 0.75, 0)[1].p, Vec3::new(7., 3., 4.));
+        assert_eq!(
+            corners(None, 0., 0).map(|v| v.uv),
+            [Vec2::ZERO, Vec2::Y, Vec2::X]
+        );
+        assert_eq!(
+            corners(Some(1), 0., 0).map(|v| v.uv),
+            [Vec2::ZERO, Vec2::X, Vec2::Y]
+        );
+        for i in 0..2 {
+            let moving = m.motion.birth(Some(0), 0.4, i, m.faces[i].corners).unwrap();
+            assert_eq!(moving.map(|v| v.p), corners(Some(0), 0.4, i).map(|v| v.p));
+        }
+    }
+
+    #[test]
+    fn animation_validation_rejects_bad_targets_data_and_singular_samples() {
+        let (doc, bin) = animated();
+        for (ptr, value, why) in [
+            ("/animations/0/channels/0/target/node", json!(2), "matrix"),
+            (
+                "/animations/0/channels/0/target/node",
+                json!(99),
+                "out of range",
+            ),
+            (
+                "/animations/0/channels/0/target/path",
+                json!("weights"),
+                "shape keys",
+            ),
+            ("/animations/0/channels/0/sampler", json!(42), "sampler"),
+            (
+                "/animations/1/samplers/0/interpolation",
+                json!("CUBICSPLINE"),
+                "counts",
+            ),
+            (
+                "/animations/1/samplers/0/interpolation",
+                json!("SMOOTH"),
+                "LINEAR",
+            ),
+            ("/animations/0/samplers/0/output", json!(5), "translation"),
+            ("/animations/0/samplers/0/input", json!(100), "accessor"),
+            ("/accessors/5/min", json!([0]), "min"),
+            ("/accessors/6/count", json!(1), "counts"),
+        ] {
+            let mut invalid = doc.clone();
+            *invalid.pointer_mut(ptr).unwrap() = value;
+            let err = parse(&encoded(&invalid, &bin)).err().unwrap();
+            assert!(err.contains(why), "{ptr}: {err}");
+        }
+        let mut invalid = doc.clone();
+        let channels = invalid["animations"][0]["channels"].as_array_mut().unwrap();
+        channels.push(channels[0].clone());
+        assert!(
+            parse(&encoded(&invalid, &bin))
+                .err()
+                .unwrap()
+                .contains("duplicate")
+        );
+        let start = bin.len() - 32;
+        for (i, v) in [
+            (0, -1f32),
+            (4, 0.25),
+            (4, 0.125),
+            (0, f32::NAN),
+            (8, 0.),
+            (12, f32::INFINITY),
+        ] {
+            let mut bad = bin.clone();
+            bad[start + i..start + i + 4].copy_from_slice(&v.to_le_bytes());
+            assert!(parse(&encoded(&doc, &bad)).is_err());
+        }
+        let mut bad = doc;
+        bad["animations"][1]["samplers"][0]["interpolation"] = json!("LINEAR");
+        let mut flip = bin;
+        flip[start + 8..start + 12].copy_from_slice(&(-5f32).to_le_bytes());
+        let m = parse(&encoded(&bad, &flip)).unwrap();
+        assert!(
+            m.motion
+                .frame(Some(1), 0.5, 0.)
+                .err()
+                .unwrap()
+                .contains("singular")
         );
     }
 }

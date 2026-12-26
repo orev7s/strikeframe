@@ -41,7 +41,7 @@ visuals! {
     Ink:"ink","Fluid ink diffusion","wind turbulence grid";
     Field:"field","Bounded mathematical shader, x and y in -1..1","expr plane bounds";
     Sprite:"sprite","PNG image billboard with tint and optional dissolve","path dissolve";
-    Mesh:"mesh","Depth-tested static GLB or OBJ with surface sparks","path pitch roll rim count speed gravity width";
+    Mesh:"mesh","Depth-tested GLB with rigid animation or OBJ with surface sparks","path clip rate pitch roll rim count speed gravity width";
     Light:"light","Point light affecting the stage and imported meshes","";
 }
 
@@ -95,6 +95,8 @@ pub struct Layer {
     /// Local field clip in xmin,ymin,xmax,ymax order. Does not remap x or y.
     pub bounds: [f32; 4],
     pub path: Option<String>,
+    pub clip: Option<String>,
+    pub rate: f32,
     pub radius: Track,
     pub width: Track,
     pub power: Track,
@@ -367,6 +369,8 @@ impl Layer {
                 .transpose()?
                 .unwrap_or([-1., -1., 1., 1.]),
             path,
+            clip: row.value("clip").map(str::to_owned),
+            rate: row.val("rate", 1., 0.125, 8.)?,
             radius: Track::from(row, "radius", radius, 0., 64.)?,
             width: Track::from(row, "width", width, 0., 12.)?,
             power: Track::from(row, "power", 1., 0., 64.)?,
@@ -421,6 +425,46 @@ impl Layer {
             visible: !super::values::boolean(row.arg("mute", "false"))?,
         })
     }
+    pub(crate) fn mesh_time(&self, time: f32) -> (f32, f32) {
+        if self.start == 0. && self.rate == 1. {
+            return (time, 0.);
+        }
+        let seconds = super::values::add_offset(time, -self.start, self.fps) * self.rate;
+        let roundoff = f32::EPSILON * (time.abs() + self.start.abs()) * self.rate;
+        (seconds, roundoff)
+    }
+
+    /// Resolve the same selector during preflight and per-frame asset refresh.
+    pub fn mesh_clip<'a>(
+        &self,
+        names: impl ExactSizeIterator<Item = Option<&'a str>>,
+    ) -> Result<Option<usize>> {
+        let n = names.len();
+        let index = match self.clip.as_deref() {
+            None => (n > 0).then_some(0),
+            Some("off") => None,
+            Some(s) => {
+                let i = if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) {
+                    s.parse::<usize>().ok().filter(|&i| i < n)
+                } else {
+                    let mut found = names.enumerate().filter(|(_, name)| *name == Some(s));
+                    let first = found.next().map(|(i, _)| i);
+                    if found.next().is_some() {
+                        return Err(format!(
+                            "ambiguous clip '{s}'. Use a zero-based index from fx asset-info PATH"
+                        ));
+                    }
+                    first
+                };
+                Some(i.ok_or_else(|| format!("unknown clip '{s}' ({n} clips). Use fx asset-info PATH for names and zero-based indices, or clip=off"))?)
+            }
+        };
+        if index.is_none() && self.rate != 1. {
+            return Err("rate needs an active GLB clip. Remove rate for a static mesh".into());
+        }
+        Ok(index)
+    }
+
     pub fn end(&self) -> f32 {
         super::values::add_offset(self.start, self.duration, self.fps)
     }

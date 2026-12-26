@@ -4,7 +4,7 @@ use super::{
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet, hash_map::Entry},
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -110,14 +110,22 @@ impl Shot {
         if let Some(p) = &self.scene.plate {
             p.checked(base)?;
         }
-        let mut inspected = HashSet::new();
+        let mut inspected = HashMap::new();
         for layer in &self.scene.layers {
             if layer.kind == scene::Kind::Mesh
                 && let Some(name) = &layer.path
-                && inspected.insert(name)
             {
-                strikeframe::render::asset_info(&base.join(name))
-                    .map_err(|e| format!("{}: {e}", layer.id))?;
+                let info = match inspected.entry(name) {
+                    Entry::Occupied(e) => e.into_mut(),
+                    Entry::Vacant(e) => e.insert(
+                        strikeframe::render::asset_info(&base.join(name))
+                            .map_err(|e| format!("{}: {e}", layer.id))?,
+                    ),
+                };
+                let clips = info["clips"].as_array().map_or(&[][..], Vec::as_slice);
+                layer
+                    .mesh_clip(clips.iter().map(|clip| clip["name"].as_str()))
+                    .map_err(|e| format!("{} ({name}): {e}", layer.id))?;
             }
         }
         for path in self.asset_paths(base) {

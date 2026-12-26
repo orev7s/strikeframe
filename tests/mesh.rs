@@ -223,3 +223,111 @@ fn painted_fan_keeps_both_sides_and_stage_at_rest() {
         assert_ne!(blank, peak);
     }
 }
+
+#[test]
+fn blender_clip_names_local_clock_shutter_and_random_access() {
+    use strikeframe::render::HdrRenderer;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mesh");
+    let info = asset_info(&dir.join("sunwing.glb")).unwrap();
+    assert_eq!(
+        info["clips"],
+        serde_json::json!([{
+            "index":0, "name":"Unfurl", "channels":7, "duration_s":1.6f32
+        }])
+    );
+    assert_eq!(info["textures"]["images"], 1);
+    let scene = |opts: &str| {
+        let doc=Document::parse(&format!("scene Test size=162x108 fps=30 bg=clear bloom=0 dur=2.2s\nmesh v path=sunwing.glb angle=-31 pitch=-22 radius=2.3 dur=2.2s {opts}")).unwrap();
+        Scene::compile(&doc, &dir).unwrap()
+    };
+    let base = scene("");
+    let mut engine = Engine::new();
+    for reverse in [false, true] {
+        let view = View {
+            reverse,
+            ..View::new(&base)
+        };
+        let mut image = |s: &Scene, t: f32| engine.frame(s, t, view).unwrap();
+        let first = image(&base, 0.);
+        let end = image(&base, 1.6);
+        assert_eq!(end, image(&base, 2.));
+        let flying = image(&base, 0.4);
+        assert_ne!(flying, first);
+        assert_ne!(flying, end);
+        assert_eq!(flying, image(&scene("clip=Unfurl at=8f"), 20. / 30.));
+        assert_eq!(flying, image(&scene("clip=0 rate=2"), 0.2));
+        let rest = scene("clip=off");
+        assert_ne!(flying, image(&rest, 0.4));
+        assert_eq!(image(&rest, 0.), image(&rest, 1.2));
+
+        // Two quarter-frame exposures must integrate their actual poses.
+        let t = 0.7;
+        let v = View {
+            samples: 2,
+            shutter: 1.,
+            ..view
+        };
+        let mut blurred = HdrRenderer::new(&base, v).unwrap();
+        let mut sharp = HdrRenderer::new(&base, view).unwrap();
+        let a = sharp.frame(t - 0.25 / 30.).unwrap().base;
+        let b = sharp.frame(t + 0.25 / 30.).unwrap().base;
+        assert_ne!(a, b);
+        let integrated = blurred.frame(t).unwrap().base;
+        for ((x, y), p) in a.iter().zip(&b).zip(&integrated) {
+            assert!(p.abs_diff_eq((*x + *y) * 0.5, 1e-6));
+        }
+        blurred.frame(1.2).unwrap();
+        assert_eq!(integrated, blurred.frame(t).unwrap().base);
+    }
+    let doc = Document::parse(include_str!("../examples/mesh/sunwing.fx")).unwrap();
+    let s = Scene::compile(&doc, &dir).unwrap();
+    let v = View {
+        samples: 3,
+        size: (192, 128),
+        ..View::new(&s)
+    };
+    let blank = engine.neutral(v).unwrap().to_vec();
+    let hit = engine.frame(&s, s.marks["hit"], v).unwrap();
+    assert_ne!(hit, blank);
+    assert_eq!(blank, engine.frame(&s, s.duration, v).unwrap());
+    assert_eq!(blank, engine.frame(&s, 0., v).unwrap());
+    assert_eq!(hit, engine.frame(&s, s.marks["hit"], v).unwrap());
+}
+
+#[test]
+fn clip_selector_and_invalid_patch_on_a_reused_asset() {
+    let d = Sandbox::new();
+    let model = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/mesh/sunwing.glb");
+    fs::copy(model, d.0.join("wing.glb")).unwrap();
+    let text = "scene Test\nmesh v path=wing.glb\nmesh other path=wing.glb clip=0\n";
+    fs::write(d.0.join("shot.fx"), text).unwrap();
+    let mut layer = d.scene("mesh v path=wing.glb").layers.remove(0);
+    let names = [Some("B"), Some("0"), None, Some("B"), Some("off")];
+    layer.clip = Some("B".into());
+    assert!(
+        layer
+            .mesh_clip(names.into_iter())
+            .unwrap_err()
+            .contains("ambiguous")
+    );
+    layer.clip = Some("0".into());
+    assert_eq!(layer.mesh_clip(names.into_iter()).unwrap(), Some(0));
+    layer.clip = Some("off".into());
+    assert_eq!(layer.mesh_clip(names.into_iter()).unwrap(), None);
+
+    for value in ["other.clip=Unknown", "other.clip=1", "other.rate=0"] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_fx"))
+            .current_dir(&d.0)
+            .env("PATH", "")
+            .args(["patch", "shot.fx", value, "--in-place"])
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        let error = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            error.contains("unknown clip") || error.contains("rate must"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(d.0.join("shot.fx")).unwrap(), text);
+    }
+}
