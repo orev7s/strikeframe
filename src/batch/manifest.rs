@@ -281,7 +281,14 @@ fn saved_glb(dir: &Path) -> Option<GlbFootprint> {
     GlbFootprint::estimate(&data)
 }
 
-fn media_bytes(s: &Scene, glb: Option<&GlbFootprint>, w: u32, h: u32, compare: bool) -> u64 {
+fn media_bytes(
+    s: &Scene,
+    glb: Option<&GlbFootprint>,
+    w: u32,
+    h: u32,
+    compare: bool,
+    first_preview: bool,
+) -> u64 {
     let layers = s.layers.iter().filter(|l| l.kind == Kind::Mesh).count();
     if layers == 0 {
         return if s.plate.is_some() || s.layers.iter().any(|l| l.path.is_some()) {
@@ -296,26 +303,23 @@ fn media_bytes(s: &Scene, glb: Option<&GlbFootprint>, w: u32, h: u32, compare: b
         .layers
         .iter()
         .any(|l| l.light.is_some() || (compare && l.kind == Kind::Light));
-    let (mut bytes, faces) = match glb.filter(|_| layers == 1) {
-        Some(model) => {
-            // Near clipping can produce two projected triangles per face.
-            // Include growth of the triangle and tile-index vectors.
-            let projected = model.triangles * 2;
-            let tiles = u64::from(w.div_ceil(32) * h.div_ceil(32));
-            let raster =
-                216 * projected.next_power_of_two() + 8 * (projected * tiles).min(4_000_000);
-            // An extremely compact file can still contain a large image
-            // or highly instanced model. Keep the old floor for those.
-            let resident = model.bytes + raster;
-            let floor = if model.bytes > 16 * MIB || model.triangles > 16_384 {
-                96 * MIB
-            } else {
-                0
-            };
-            (resident.max(floor), model.triangles)
+    let mut bytes = 96 * MIB;
+    let mut faces = (250_000 * layers).min(500_000);
+    if let Some(model) = glb {
+        // Layers share a decoded asset but each projects its own faces.
+        // Near clipping can produce two projected triangles per face.
+        let projected = 2 * (model.triangles * layers).min(faces);
+        let tiles = u64::from(w.div_ceil(32) * h.div_ceil(32));
+        let raster = 216 * projected.next_power_of_two() + 8 * (projected * tiles).min(4_000_000);
+        if first_preview && layers == 1 {
+            faces = model.triangles;
+            if model.bytes <= 16 * MIB && model.triangles <= 16_384 {
+                bytes = 0;
+            }
         }
-        None => (96 * MIB, (250_000 * layers).min(500_000)),
-    };
+        // A compact file can exceed the fallback even without a discount.
+        bytes = bytes.max(model.bytes + raster);
+    }
     // Each layer may contribute even behind a translucent foreground.
     // Match the renderer's last bounded Vec doublings, including up to four
     // distinct subpixel responses per hit at non-coplanar edges.
@@ -412,12 +416,12 @@ fn estimate(dir: &Path, source: &Document, body: &str) -> Result<Vec<u64>> {
         }
         // The same relative file in another command directory can occupy a
         // second cache entry. Only discount the first standalone preview.
-        let preview = matches!(
-            verb.as_str(),
-            "frame" | "sheet" | "inspect" | "compare" | "set"
-        );
-        let model = glb.as_ref().filter(|_| preview && !rendered);
-        bytes += media_bytes(&s, model, w, h, verb == "compare");
+        let first_preview = !rendered
+            && matches!(
+                verb.as_str(),
+                "frame" | "sheet" | "inspect" | "compare" | "set"
+            );
+        bytes += media_bytes(&s, glb.as_ref(), w, h, verb == "compare", first_preview);
         rendered |= verb != "set";
         if !s.sounds.is_empty()
             && matches!(
@@ -456,4 +460,57 @@ pub(super) fn revised_costs(dir: &Path, current: &str, edits: &[String]) -> Resu
         }
     }
     Err("missing following pass".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn known_glb_cost_survives_checks_later_previews_exports_and_stacks() {
+        // Instance 1,000 triangles 200 times. Only read the small snapshot,
+        // never allocate or render the expanded mesh.
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let data = [0_f32, 0., 0., 1., 0., 0., 0., 1., 0.].repeat(1000);
+        let len = (data.len() * 4) as u32;
+        let mut header = serde_json::to_vec(&json!({
+            "asset":{"version":"2.0"}, "buffers":[{"byteLength":len}],
+            "bufferViews":[{"buffer":0,"byteLength":len}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3000,
+                "type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0}}]}],
+            "nodes":vec![json!({"mesh":0}); 200],
+            "scenes":[{"nodes":(0..200).collect::<Vec<_>>()}], "scene":0
+        }))
+        .unwrap();
+        header.resize(header.len().next_multiple_of(4), b' ');
+        let n = header.len() as u32;
+        let mut glb = Vec::from(*b"glTF");
+        glb.extend([2, 28 + n + len, n].into_iter().flat_map(u32::to_le_bytes));
+        glb.extend(b"JSON");
+        glb.extend(header);
+        glb.extend(len.to_le_bytes());
+        glb.extend(b"BIN\0");
+        glb.extend(data.into_iter().flat_map(f32::to_le_bytes));
+        std::fs::write(root.join("prop.glb"), glb).unwrap();
+
+        let dir = root.join("shot");
+        let source = "scene Studio size=384x256\nmesh prop path=prop.glb\n";
+        let plan = "pass single\nframe\npass checked\ncheck\nframe\n\
+                    pass repeated\nframe --size 64x64\nframe\npass export\nsequence\n";
+        passes::prepare(&dir, source, root, &[], plan, true).unwrap();
+        let costs = estimate(&dir, &Document::parse(source).unwrap(), plan).unwrap();
+        let single = costs[0];
+        assert!(single > 200 * MIB);
+        assert!(costs[1] >= single, "check + frame: {costs:?}");
+        assert!(costs[2] >= single, "successive frames: {costs:?}");
+        assert!(costs[3] >= single, "sequence: {costs:?}");
+
+        let stacked = Document::parse(&format!("{source}mesh copy path=prop.glb\n")).unwrap();
+        let stacked = estimate(&dir, &stacked, "pass stack\nframe\n").unwrap()[0];
+        // A second instance doubles the projected triangle buffer (+108 MiB).
+        assert!(stacked >= single + 108 * MIB, "two layers: {stacked}");
+    }
 }
