@@ -33,6 +33,7 @@ COMMON = """
     showcase/eclipse.png showcase/foley.png showcase/foley.wav showcase/frost.mp4
     showcase/inferno.mp4 showcase/inferno.png showcase/ink.mp4 showcase/ink.png
     showcase/layers.png showcase/moonfall.mp4 showcase/moonfall.png showcase/prism.mp4
+    showcase/lighting.png showcase/lighting.mp4
     showcase/rail.mp4 showcase/seal.mp4 showcase/storm.mp4 showcase/strike.mp4
     showcase/strike.png showcase/sunwing.mp4 showcase/sunwing.png showcase/tidefan.png
     showcase/first-use/Heavy.fx showcase/first-use/Late.fx showcase/first-use/Moon.fx
