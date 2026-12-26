@@ -4,7 +4,7 @@ Two agents made a two-second game effect independently. **Strikeframe** (fx, lef
 
 [![Frame 16. Strikeframe on the left and Blender on the right. Both show a copper star over a rising teal seal.](results/comparison/pair-16.png)](../../showcase/duel.mp4)
 
-[Play MP4](../../showcase/duel.mp4) · [APNG](results/comparison/motion.png) · [Verify](#verify-or-repeat)
+[Play MP4](../../showcase/duel.mp4) · [APNG](results/comparison/motion.png) · [Verify](#verify-or-repeat) · [Fixed build](REPEAT.md)
 
 | One shot | fx | Blender |
 | --- | ---: | ---: |
