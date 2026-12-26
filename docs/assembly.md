@@ -39,6 +39,8 @@ The first command returns one JSON line.
 * All inputs share one fps. The first supplies size, background and bloom. The reply identifies conflicting settings under `overrides`. Here frost uses the cut's bloom. Layers follow input order within the renderer's usual passes. Light spill, masks, refraction and the final audio limiter operate on the combined scene.
 * If using a plate, put it first at zero and fit every other scene within its duration. Its placement curves span that entire clock. Moving the first start mark later in an editor moves its effects while the plate stays at zero.
 
+The `hits` list tracks input marks named exactly `hit`. Copying this timeline with `fx assemble pair/scene.fx -o copy` returns `"hits":[]` but keeps `cut_hit` and `ice_hit`. Find their times under `marks` in `fx check copy/scene.fx` and preview both with `fx sheet copy/scene.fx -a cut_hit,ice_hit -o hits.png`.
+
 ## Hand off one scene
 
 ```sh
