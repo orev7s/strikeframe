@@ -110,8 +110,13 @@ impl Step {
         )
     }
 
-    pub fn is_export(&self) -> bool {
+    pub fn uses_png_spool(&self) -> bool {
         matches!(self.verb.as_str(), "render" | "sequence" | "atlas")
+    }
+
+    pub fn layers(&self, doc: &Document, out: &Path) -> Result<crate::cli::layers::Export> {
+        crate::cli::layers::Export::planned(doc, &self.flags, &self.edits, out)
+            .map_err(|e| format!("plan line {} (layers): {e}", self.line).into())
     }
 
     pub fn export(&self, scene: &Scene, out: &Path) -> Result<crate::cli::Export> {
@@ -182,6 +187,7 @@ impl Step {
             "render" => Some("movie.avi"),
             "sequence" => Some("frames"),
             "atlas" => Some("atlas"),
+            "layers" => Some("layers"),
             _ => return Err(format!("unknown command '{verb}'. See fx help run").into()),
         };
         let mut step = Self {
@@ -218,6 +224,8 @@ impl Step {
                     "--stems" if verb == "audio" => step.stems = Some(filename(&value()?)?),
                     "--set" => step.edits.push(value()?),
                     "--audio" | "--ids" if verb == "check" => step.flags.push(key.to_owned()),
+                    "--all-frames" if verb == "layers" => step.flags.push(key.to_owned()),
+                    "--frames" if verb == "layers" => step.flags.extend([key.to_owned(), value()?]),
                     "--size" | "--samples" | "--shutter" | "--at" | "--columns" | "--padding"
                         if !matches!(verb, "check" | "audio") =>
                     {
@@ -344,7 +352,9 @@ pub(super) fn validate(
             visit(variant)?;
         }
         let current = edited.as_ref().unwrap_or(&doc);
-        if step.is_export() {
+        if step.verb == "layers" {
+            step.layers(current, Path::new(step.out.as_ref().unwrap()))?;
+        } else if step.uses_png_spool() {
             // An edit can invalidate a downstream output (clear AVI, too many
             // atlas rows, etc.). Reject it before publishing consent.
             let scene = Scene::compile(current, Path::new("."))?;

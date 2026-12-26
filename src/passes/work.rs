@@ -171,7 +171,13 @@ impl Job {
             fs::write(&before, self.snapshot.rebase(doc)?.text())?;
         }
         let out = step.out.as_ref().map(|name| stage.join(name));
-        if step.is_export() {
+        if step.verb == "layers" {
+            // The HDR renderer owns its plate and assets. Release any large
+            // working set from the previous display-space command first.
+            engine.clear();
+            return self.export_layers(step, step.layers(&compiled, out.as_deref().unwrap())?);
+        }
+        if step.uses_png_spool() {
             return self.export(
                 engine,
                 &Scene::compile(&compiled, stage)?,

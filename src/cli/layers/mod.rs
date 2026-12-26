@@ -1,15 +1,15 @@
-//! Direct HDR handoff. A completed beauty file commits one triplet, and
+//! Shared HDR handoff. A completed beauty file commits one triplet, and
 //! manifest.json is published only after the requested sequence succeeds.
 mod exr;
 
 use super::{
     Shot,
-    args::Visual,
+    args::{Cli, Command, Visual},
     compact,
     output::{self, at},
 };
 use crate::review;
-use clap::Args;
+use clap::{Args, Parser};
 use serde_json::{Value, json};
 use std::{
     fs::{self, File},
@@ -17,8 +17,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use strikeframe::{
-    render::{HdrFrame, HdrRenderer},
-    scene::{Backdrop, Result},
+    render::{HdrFrame, HdrRenderer, View},
+    scene::{Backdrop, Document, Result, Scene},
 };
 use tempfile::NamedTempFile;
 
@@ -32,7 +32,8 @@ base with no clamp or alpha weighting. Emission can have RGB at zero alpha.
 PNG plates require --transparent, which omits placement and the plate.
 Sequences keep original numbers. See manifest.json for Blender Image node
 timing (Start 1, Offset -1 for --all-frames). If interrupted, use --frames
-from the first missing beauty index in a fresh directory."#;
+from the first missing beauty index in a fresh directory. For automatic
+recovery put layers in a run or batch plan. See fx help run."#;
 
 #[derive(Args)]
 pub(super) struct Layers {
@@ -58,7 +59,8 @@ impl Layers {
         if self.all_frames || self.frames.is_some() {
             let last = s.frame_count() - 1;
             let (start, end) = if let Some(range) = &self.frames {
-                let error = format!("--frames expects FIRST..LAST within 0..{last}, or FIRST..");
+                let error =
+                    format!("--frames {range:.64}: use FIRST..LAST within 0..{last}, or FIRST..");
                 let (a, b) = range.split_once("..").ok_or(&error)?;
                 let a = a.parse::<u32>().map_err(|_| &error)?;
                 let b = if b.is_empty() {
@@ -86,51 +88,143 @@ impl Layers {
     pub(super) fn run(self) -> Result<Value> {
         let input = &self.visual.input;
         let shot = Shot::read(&input.file, &input.set)?;
-        let s = &shot.scene;
-        let view = self.visual.camera.view(s, false, &input.set)?;
+        let export = self.prepare(shot, &input.set)?;
+        let mut renderer = export.begin()?;
+        let peaks = (0..export.count())
+            .map(|slot| export.frame(slot).render(&mut renderer))
+            .collect::<Result<Vec<_>>>()?;
+        drop(renderer);
+        export.finish(&peaks)
+    }
+
+    fn prepare(&self, shot: Shot, edits: &[String]) -> Result<Export> {
+        let view = self.visual.camera.view(&shot.scene, false, edits)?;
         let times = self.times(&shot)?;
-        let sequence = self.all_frames || self.frames.is_some();
-        let first = times[0].0 as i32;
-        let out = &self.out;
-        let mut renderer = HdrRenderer::new(s, view)?;
-        output::empty_dir(out)?;
-        for pass in ["base", "bloom", "beauty"] {
-            let dir = out.join(pass);
+        // Plan preflight must not allocate a camera plate for every shot.
+        if view.bg == Backdrop::Plate {
+            return Err("PNG plates composite in display space. Use --transparent for unplaced HDR effects and composite the plate separately".into());
+        }
+        Ok(Export {
+            scene: shot.scene,
+            view,
+            times,
+            sequence: self.all_frames || self.frames.is_some(),
+            out: self.out.clone(),
+        })
+    }
+}
+
+pub(crate) const PLANES: [&str; 3] = ["base", "bloom", "beauty"];
+
+fn filenames(index: u32) -> [String; 3] {
+    PLANES.map(|plane| format!("{plane}/{index:05}.exr"))
+}
+
+pub(crate) struct Export {
+    pub scene: Scene,
+    view: View,
+    times: Vec<(u32, f32)>,
+    sequence: bool,
+    out: PathBuf,
+}
+
+pub(crate) struct Frame {
+    pub index: u32,
+    pub time: f32,
+    pub paths: [PathBuf; 3],
+    size: (u32, u32),
+}
+
+impl Frame {
+    pub fn render(&self, renderer: &mut HdrRenderer<'_>) -> Result<f32> {
+        let (index, t) = (self.index, self.time);
+        let HdrFrame { mut base, bloom } = renderer
+            .frame(t)
+            .map_err(|e| format!("frame {index} at {t}s: {e}"))?;
+        let mut rgb_peak = 0_f32;
+        for (&a, &b) in base.iter().zip(&bloom) {
+            let pixel = a + b;
+            if !pixel.is_finite() {
+                return Err(format!(
+                    "frame {index} at {t}s: non-finite HDR output. Reduce power or stacked multiplication"
+                ));
+            }
+            rgb_peak = rgb_peak.max(pixel.truncate().max_element());
+        }
+        let save =
+            |path: &Path, pixels: &[_]| publish(path, |file| exr::write(file, self.size, pixels));
+        let [base_path, bloom_path, beauty_path] = &self.paths;
+        save(base_path, &base)?;
+        save(bloom_path, &bloom)?;
+        for (p, glow) in base.iter_mut().zip(bloom) {
+            *p += glow;
+        }
+        save(beauty_path, &base)?;
+        Ok(rgb_peak)
+    }
+}
+
+impl Export {
+    // Jobs materialize edits and rebase assets first. Use the same parser and
+    // default shot time as a direct command, without reopening the input.
+    pub fn planned(doc: &Document, flags: &[String], edits: &[String], out: &Path) -> Result<Self> {
+        // A receipt stores this component three times per selected frame.
+        if out.file_name().is_some_and(|name| name.len() > 255) {
+            return Err("use a layers output name of at most 255 bytes".into());
+        }
+        let args = ["fx", "layers", "scene.fx"]
+            .into_iter()
+            .chain(flags.iter().map(String::as_str))
+            .chain(["--out", out.to_str().ok_or("expected UTF-8 output path")?]);
+        let cli = Cli::try_parse_from(args).map_err(|e| e.to_string().trim().to_owned())?;
+        let Command::Layers(layers) = cli.command else {
+            unreachable!()
+        };
+        layers.prepare(
+            Shot::compile(&out.with_file_name("scene.fx"), doc, &[])?,
+            edits,
+        )
+    }
+
+    pub fn count(&self) -> u32 {
+        // At most 64 picks or 60 seconds at 240 fps.
+        self.times.len() as u32
+    }
+
+    pub fn frame(&self, slot: u32) -> Frame {
+        let (index, time) = self.times[slot as usize];
+        let paths = filenames(index).map(|file| self.out.join(file));
+        Frame {
+            index,
+            time,
+            paths,
+            size: self.view.size,
+        }
+    }
+
+    pub fn begin(&self) -> Result<HdrRenderer<'_>> {
+        let renderer = HdrRenderer::new(&self.scene, self.view)?;
+        output::empty_dir(&self.out)?;
+        for pass in PLANES {
+            let dir = self.out.join(pass);
             fs::create_dir(&dir).map_err(|e| at(&dir, e))?;
         }
+        Ok(renderer)
+    }
 
-        let mut frames = Vec::with_capacity(times.len());
-        let mut peak = 0_f32;
-        for (index, t) in times {
-            let HdrFrame { mut base, bloom } = renderer
-                .frame(t)
-                .map_err(|e| format!("frame {index} at {t}s: {e}"))?;
-            let mut rgb_peak = 0_f32;
-            for (&a, &b) in base.iter().zip(&bloom) {
-                let pixel = a + b;
-                if !pixel.is_finite() {
-                    return Err(format!(
-                        "frame {index} at {t}s: non-finite HDR output. Reduce power or stacked multiplication"
-                    ));
-                }
-                rgb_peak = rgb_peak.max(pixel.truncate().max_element());
-            }
-            peak = peak.max(rgb_peak);
-            let name = format!("{index:05}.exr");
-            let save = |pass: &str, pixels: &[_]| {
-                let path = out.join(pass).join(&name);
-                publish(&path, |file| exr::write(file, view.size, pixels))
-            };
-            save("base", &base)?;
-            save("bloom", &bloom)?;
-            for (p, glow) in base.iter_mut().zip(bloom) {
-                *p += glow;
-            }
-            save("beauty", &base)?;
-            frames.push(json!({"index":index, "time_s":t, "peak_rgb":rgb_peak,
-                "beauty":format!("beauty/{name}"), "base":format!("base/{name}"), "bloom":format!("bloom/{name}")}));
+    pub fn finish(&self, peaks: &[f32]) -> Result<Value> {
+        if peaks.len() != self.times.len() {
+            return Err("incomplete HDR sequence".into());
         }
-
+        let (s, view, sequence, out) = (&self.scene, self.view, self.sequence, &self.out);
+        let first = self.times[0].0 as i32;
+        let peak = peaks.iter().copied().fold(0_f32, f32::max);
+        let mut frames = Vec::with_capacity(self.times.len());
+        for (&(index, t), &rgb_peak) in self.times.iter().zip(peaks) {
+            let [base, bloom, beauty] = filenames(index);
+            frames.push(json!({"index":index, "time_s":t, "peak_rgb":rgb_peak,
+                "beauty":beauty, "base":base, "bloom":bloom}));
+        }
         let background = match view.bg {
             Backdrop::Clear => json!("clear"),
             Backdrop::Stage => json!("stage"),

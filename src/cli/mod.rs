@@ -6,7 +6,7 @@ mod export;
 pub(crate) use export::{Export, Frames};
 mod guide;
 mod import;
-mod layers;
+pub(crate) mod layers;
 mod output;
 mod session;
 mod shot;

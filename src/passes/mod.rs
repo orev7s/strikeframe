@@ -44,10 +44,11 @@ Automatic review from stdin
 fx run - -o auto --delay-ms 800 < cuts.plan
 
 Input is relative to the plan or cwd for stdin. Use check, set, frame,
-sheet, inspect, compare -s, audio, render, sequence or atlas. No shell.
+sheet, inspect, compare -s, audio, render, sequence, atlas or layers. No shell.
 One JSON line per pass. Open preview or reuse scene as a new input.
-Render, sequence and atlas keep each finished frame. Use fx status,
-stop or resume DIR. A manual gate always needs explicit approval.";
+Render, sequence, atlas and layers keep each finished frame. Try
+layers --frames 28..33 --size 450x300 for HDR. Use fx status, stop
+or resume DIR. A manual gate always needs explicit approval.";
 
 #[derive(Subcommand)]
 pub(crate) enum Command {

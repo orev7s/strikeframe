@@ -69,6 +69,7 @@ Name each nonempty pass once. Use up to 64 ASCII letters, digits, underscores an
 | `audio` | Master `mix.wav` and optional `--stems DIR`. |
 | `render` | Default `movie.avi`. Use `--silent` to omit sound. See `fx help render` for formats and optional encoders. |
 | `sequence`, `atlas` | Default directories `frames` and `atlas`. Both include a manifest and accept `--wav`. Atlas uses transparent tiles, defaults to 192×128, accepts `--columns` and `--padding`, and fits within 8192×8192. |
+| [`layers`](layers.md#resume-an-export) | Recoverable EXR triplets and a manifest in `layers`. Default time matches `frame`. Choose `-a TIMES`, `--frames FIRST..LAST` or `--all-frames`. Use `--transparent` for plate scenes. |
 
 Omit the scene argument. Each command except `set` accepts temporary `-s` edits. Visual commands accept `--size`, `--reverse`, `--transparent`, `--samples` and `--shutter`. See `fx help COMMAND` for units. Use direct commands or a session for `check --show` and `compare --all-frames`.
 

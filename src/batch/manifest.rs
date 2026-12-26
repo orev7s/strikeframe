@@ -293,6 +293,11 @@ pub(super) fn estimate(source: &Document, body: &str) -> Result<Vec<u64>> {
             .map(|l| (l.grid * l.grid) as u64 * 220)
             .sum::<u64>();
         let mut bytes = 16 * mib + u64::from(w * h) * (96 + 4 * masks) + flow;
+        if verb == "layers" {
+            // A separate float RGBA bloom buffer, ZIP scanline batches,
+            // manifest/receipt entries and the ordinary small PNG proof.
+            bytes += 16 * u64::from(w) * u64::from(h) + 40 * mib;
+        }
         if matches!(verb.as_str(), "inspect" | "compare" | "sheet") {
             bytes += 40 * mib;
         }

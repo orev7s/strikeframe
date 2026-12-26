@@ -78,7 +78,7 @@ impl Job {
                                 }
                             }
                         }
-                        "sequence" | "atlas" => {
+                        "sequence" | "atlas" | "layers" => {
                             out["manifest"] = json!(product.join("manifest.json"));
                             if step.flags.iter().any(|f| f == "--wav") {
                                 out["mix"] = json!(product.join("mix.wav"));
@@ -87,7 +87,7 @@ impl Job {
                         "audio" => out["mix"] = json!(product),
                         _ => {}
                     }
-                    if (step.verb == "audio" || step.is_export())
+                    if (step.verb == "audio" || step.uses_png_spool())
                         && let Ok(data) = disk::read_json::<Value>(&sub.join("result.json"))
                         && data["peak_db"].is_number()
                         && (step.verb != "render" || out.get("mix").is_none())
