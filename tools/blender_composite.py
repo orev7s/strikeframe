@@ -1,4 +1,4 @@
-"""Run in Blender 4.3.2 with -- LAYERS_DIR NEW.blend [MIX.wav]. See docs/blender.md."""
+"""Run in Blender 4.3.2 or 5.2.3 with -- LAYERS_DIR NEW.blend [MIX.wav]. See docs/blender.md."""
 
 import json
 import os
@@ -43,6 +43,7 @@ def build(root, output, wav=None):
     render.resolution_x, render.resolution_y = data["size"]
     render.resolution_percentage = 100
     render.fps, render.fps_base = data["fps"], 1
+    render.compositor_device = "CPU"  # Keep headless renders independent of a graphics context.
     render.use_sequencer = False  # The audio strip must not replace compositor output.
     render.use_overwrite = False
     render.dither_intensity = 0
@@ -50,21 +51,28 @@ def build(root, output, wav=None):
     scene.view_settings.view_transform = "Standard"
     scene.frame_start = timing["frame_start"]
     scene.frame_end = scene.frame_start + timing["frame_duration"] - 1
-    scene.use_nodes = True
-    tree = scene.node_tree
-    tree.nodes.clear()
+    blender5 = bpy.app.version[0] == 5
+    if blender5:
+        tree = bpy.data.node_groups.new("Strikeframe", "CompositorNodeTree")
+        scene.compositing_node_group = tree
+        tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    else:
+        scene.use_nodes = True
+        tree = scene.node_tree
+        tree.nodes.clear()
 
     def relative(path):
         return "//" + Path(os.path.relpath(path, output.parent)).as_posix()
 
     def node(kind, label, x, y):
-        n = tree.nodes.new("CompositorNode" + kind)
+        n = tree.nodes.new(kind)
         n.location = x, y
         n.name = n.label = label
         n.width = 190
         return n
 
-    mix = node("MixRGB", "Bloom strength", -190, 120)
+    mix_type = "ShaderNodeMixRGB" if blender5 else "CompositorNodeMixRGB"
+    mix = node(mix_type, "Bloom strength", -190, 120)
     mix.blend_type = "ADD"
     mix.use_alpha = mix.use_clamp = False
     mix.inputs[0].default_value = 1
@@ -77,7 +85,7 @@ def build(root, output, wav=None):
         image.filepath = relative(path)
         image.colorspace_settings.name = "Linear Rec.709"
         image.alpha_mode = "PREMUL"
-        source = node("Image", name.title(), -480, 310 - i * 500)
+        source = node("CompositorNodeImage", name.title(), -480, 310 - i * 500)
         source.image = image
         source.frame_duration = timing["frame_duration"]
         source.frame_start = timing["frame_start"]
@@ -85,19 +93,28 @@ def build(root, output, wav=None):
         source.use_auto_refresh = True
         tree.links.new(source.outputs[0], mix.inputs[1 + i])
 
-    over = node("AlphaOver", "Over background", 80, 160)
-    over.use_premultiply = False
-    over.premul = 0
-    over.inputs[1].default_value = (0.022, 0.038, 0.078, 1)
-    tree.links.new(mix.outputs[0], over.inputs[2])
-    tree.links.new(over.outputs[0], node("Composite", "Composite", 350, 160).inputs[0])
+    over = node("CompositorNodeAlphaOver", "Over background", 80, 160)
+    if blender5:
+        over.inputs["Straight Alpha"].default_value = False
+        background, foreground = over.inputs["Background"], over.inputs["Foreground"]
+        output_node = node("NodeGroupOutput", "Composite", 350, 160)
+    else:
+        over.use_premultiply = False
+        over.premul = 0
+        background, foreground = over.inputs[1], over.inputs[2]
+        output_node = node("CompositorNodeComposite", "Composite", 350, 160)
+    background.default_value = (0.022, 0.038, 0.078, 1)
+    tree.links.new(mix.outputs[0], foreground)
+    tree.links.new(over.outputs[0], output_node.inputs[0])
 
     if wav:
         with wave.open(str(wav), "rb") as audio:
             if ((audio.getframerate(), audio.getnchannels(), audio.getsampwidth()) != (48000, 2, 3)
                     or abs(audio.getnframes() - data["duration_s"] * 48000) > 1):
                 raise ValueError("Use the full stereo WAV from fx audio or fx sequence --wav")
-        strip = scene.sequence_editor_create().sequences.new_sound("Mix", str(wav), 1, 1)
+        editor = scene.sequence_editor_create()
+        strips = editor.strips if blender5 else editor.sequences
+        strip = strips.new_sound("Mix", str(wav), 1, 1)
         strip.sound.filepath = relative(wav)
 
     hit = scene.frame_start
@@ -116,8 +133,9 @@ def build(root, output, wav=None):
 
 
 if __name__ == "__main__":
-    if bpy.app.version != (4, 3, 2):
-        raise RuntimeError("This helper targets Blender 4.3.2. See docs/layers.md for manual setup.")
+    if bpy.app.version not in {(4, 3, 2), (5, 2, 3)}:
+        raise RuntimeError("This helper targets Blender 4.3.2 and 5.2.3. "
+                           "See docs/layers.md for manual setup.")
     end = sys.argv.index("--") if "--" in sys.argv else len(sys.argv)
     flags = set(sys.argv[:end])
     if (not bpy.app.background or bpy.data.filepath or "--factory-startup" not in flags

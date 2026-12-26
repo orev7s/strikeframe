@@ -25,7 +25,7 @@ The game folder contains 69 straight-alpha PNGs, a manifest and a 48 kHz stereo 
 
 ## Build an editable composite
 
-Use trusted local files. The optional [helper](../tools/blender_composite.py) runs inside **Blender 4.3.2** only. It creates a new file without embedded scripts. Omit the last argument for a silent scene.
+Use trusted local files. The optional [helper](../tools/blender_composite.py) accepts **Blender 4.3.2 or 5.2.3 LTS**. It creates a new file with CPU compositing and no embedded scripts. Omit the last argument for a silent scene. For other versions, follow the [manual EXR setup](layers.md).
 
 ```sh
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
@@ -38,12 +38,14 @@ Check `preview/0031.png` beside the blend file. To render a second version with 
 ```sh
 blender -b --factory-startup --disable-autoexec "$shot/look.blend" \
   --python-exit-code 1 --python-expr 'import bpy
-bpy.context.scene.node_tree.nodes["Bloom strength"].inputs[0].default_value = 0.25' \
+scene = bpy.context.scene
+tree = scene.compositing_node_group if bpy.app.version[0] == 5 else scene.node_tree
+tree.nodes["Bloom strength"].inputs[0].default_value = 0.25' \
   -o "//quarter/####" -f 31
 ```
 
 - The helper reads the [Image node](https://docs.blender.org/manual/en/latest/compositing/types/input/image.html) timing from `manifest.json`. Here it sets 30 fps, Frames 13, Start 25 and Offset 23. A full sequence uses Start 1 and Offset −1. Offset 0 there advances the hit and loses the last frame. Use a contiguous range or full sequence. Individual `-a` picks have different numbering.
-- At factor 1, unclamped base plus bloom reconstructs beauty. Replace the first image input on **Over background** with your plate. Preserve premultiplied Linear Rec.709 and RGB at zero alpha, including pure light. The preview uses Standard. For other versions, use the [manual EXR setup](layers.md). [Blender 5 changed the compositor API](https://developer.blender.org/docs/release_notes/5.0/migration/compositor_migration/).
+- At factor 1, unclamped base plus bloom reconstructs beauty. Replace the first image input on **Over background** with your plate. Preserve premultiplied Linear Rec.709 and RGB at zero alpha, including pure light. The preview uses Standard. [Blender 5 moved the compositor into a node group](https://developer.blender.org/docs/release_notes/5.0/migration/compositor_migration/), so the edit above selects the tree by version.
 - Move the blend file, EXRs and optional WAV together, preserving relative paths. For a [completed job](layers.md#resume-an-export), pass the directory containing its layers manifest. Save the blend file and previews in a sibling folder outside the job.
 
 ## Keep exact audio
@@ -54,7 +56,7 @@ Place the **full** WAV at frame 1, even for a range. The helper does this and ro
 fx import "$shot/game/mix.wav" --from 24f --dur 13f --fps 30 -o "$shot/selected"
 ```
 
-Use `selected/audio.wav`. After moving the project, Blender 4.3.2's 24-bit PCM mixdown matched every intended sample but appended 832 silent sample frames to the full shot and repeated the last 320 on the range. To trim a Blender mixdown with [fx import](import.md), omit `--from` and use `--dur 13f` for the range or `--dur 69f` for this full shot.
+Use `selected/audio.wav`. After moving and reopening this shot in Blender 4.3.2 and 5.2.3, both 24-bit PCM mixdowns matched every intended sample. Both appended 832 silent sample frames to the full shot and repeated the final 320 sample frames on the range. To trim a Blender mixdown with [fx import](import.md), omit `--from` and use `--dur 13f` for the range or `--dur 69f` for this full shot.
 
 ## Bring your own prop
 
