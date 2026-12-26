@@ -12,6 +12,66 @@ pub(crate) fn batch_cursor(dir: &Path) -> scene::Result<(u32, BTreeMap<usize, Ve
     Ok((state.snapshot, state.changes))
 }
 
+/// With the shot locked for reading, follow the committed receipt chain
+/// backwards to a current-pass artifact. No need to scan movie frames,
+/// reopen source assets or run an approval to verify one exported file.
+pub(crate) fn batch_file_crc<'a>(
+    dir: &Path,
+    snapshot: u32,
+    edits: impl Iterator<Item = (usize, &'a Vec<String>)>,
+    pass: &str,
+    done: bool,
+    artifact: &Path,
+) -> Result<u32> {
+    use std::io::Read;
+
+    let state = Job::read_state(dir)?;
+    let phase = if done {
+        super::Phase::Done
+    } else {
+        super::Phase::Waiting
+    };
+    if state.snapshot != snapshot
+        || state.phase != phase
+        || !edits
+            .map(|(i, v)| (i, v.as_slice()))
+            .eq(state.changes.iter().map(|(&i, v)| (i, v.as_slice())))
+    {
+        return Err("shot differs from the reviewed batch".into());
+    }
+    let mut expected = state.chain;
+    let pi = state.pass.checked_sub(1).ok_or("missing shot pass")?;
+    let job = Job::open(dir, state)?;
+    let plan = job
+        .passes
+        .get(pi)
+        .filter(|p| p.name == pass)
+        .ok_or("shot pass changed")?;
+    let folder = dir.join(plan.dir(pi));
+    disk::directory(&folder)?;
+    for (si, step) in plan.steps.iter().enumerate().rev() {
+        let command = folder.join(step.dir(si));
+        disk::directory(&command)?;
+        let mut bytes = Vec::new();
+        disk::file(&command.join("receipt.json"))?
+            .take(16 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > 16 * 1024 * 1024 || crc32fast::hash(&bytes) != expected {
+            return Err("committed command receipt changed or too large".into());
+        }
+        let receipt: serde_json::Value = serde_json::from_slice(&bytes)?;
+        if receipt["pass"] != pi || receipt["step"] != si {
+            return Err("command history does not match the job".into());
+        }
+        if let Ok(file) = artifact.strip_prefix(&command) {
+            let key = file.to_str().ok_or("expected UTF-8 artifact path")?;
+            return Ok(serde_json::from_value(receipt["files"][key].clone())?);
+        }
+        expected = serde_json::from_value(receipt["previous"].clone())?;
+    }
+    Err("artifact is outside the current pass".into())
+}
+
 /// Publish an unstarted job from a scene or preset and a plan body. Relative
 /// inputs are resolved against base before the job can be moved or resumed.
 pub(crate) fn prepare(

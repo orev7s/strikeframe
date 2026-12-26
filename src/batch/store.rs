@@ -79,7 +79,7 @@ pub(super) fn save(root: &Path, batch: &Batch) -> Result<()> {
     )
 }
 
-fn read(root: &Path) -> Result<Batch> {
+pub(super) fn read(root: &Path) -> Result<Batch> {
     let (b, crc): (Batch, u32) =
         serde_json::from_reader(io::BufReader::new(regular(&root.join("batch.json"))?))?;
     if crc != crc32fast::hash(&serde_json::to_vec(&b)?)

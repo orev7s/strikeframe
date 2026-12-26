@@ -1,0 +1,104 @@
+// Twelve independent game sounds. The hit mark names the contact or arrival.
+// At the proof gate, audition the set and pick the shots that need stems.
+shot glass
+scene "Glass toggle" dur=435ms seed=720
+mark hit 17ms
+sfx press crack at=hit dur=72ms speed=2.4 pitch=9 lowpass_hz=3600 gain_db=-6
+sfx lip metal at=hit+3ms dur=368ms speed=2.6 pitch=17 highpass_hz=1400 lowpass_hz=7200 gain_db=0,-7,-30 pan=.14 reverb=.17 decay=.15
+sfx fleck glass at=hit+32ms dur=108ms pitch=4 fade_in=18ms fade_out=60ms pan=-.25,.42 gain_db=-18
+
+shot slide
+scene "Felt tab" dur=306ms seed=521
+mark hit 174ms
+sfx felt whoosh at=hit-167ms dur=222ms pitch=12 highpass_hz=220 lowpass_hz=1620 width=.28 pan=~-.64,.54 gain_db=-5
+sfx pad impact at=hit dur=260ms speed=2.7 pitch=19 lowpass_hz=1100 pan=.38 gain_db=-5 fade_out=53ms
+
+shot shield
+scene "Shield deflection" dur=845ms seed=114
+mark hit 93ms
+sfx draw metal at=hit-88ms dur=88ms reverse=true pitch=-4 fade_in=73ms gain_db=-11
+sfx arc zap at=hit dur=243ms pitch=6 highpass_hz=230 pan=~0,-.75,.46 gain_db=-6 echo=.24 echo_ms=58 feedback=.17
+sfx punch impact at=hit dur=490ms drive=.21 lowpass_hz=1200 gain_db=-6.5
+sfx shell glass at=hit+6ms dur=247ms pitch=-14 gain_db=-7,-12,-22 width=.3,1.8 reverb=.36 decay=.29
+
+shot flyby
+scene "Cable flyby" dur=805ms seed=693
+mark hit 404ms
+let cross ~0:-.95,.41:-.82,.6:0,.76:.88,1:.98
+sfx cable whoosh at=hit-384ms dur=640ms pitch=-4 pan=$cross width=.45 gain_db=-3
+sfx edge whoosh at=hit-157ms dur=275ms pitch=19 highpass_hz=770 width=.22 pan=$cross gain_db=-8
+sfx drag wind at=hit+12ms dur=355ms pitch=6 pan=.28,.93 highpass_hz=505 gain_db=-4,-8,-20
+
+shot vent
+scene "Pressure bleed" dur=935ms seed=491
+mark hit 25ms
+sfx pull crack at=hit dur=90ms pitch=-8 pan=-.53 lowpass_hz=4100 gain_db=-5
+sfx valve metal at=hit+7ms dur=140ms pitch=-9 pan=-.44 highpass_hz=780 gain_db=-7,-23
+sfx jet wind at=hit+17ms dur=628ms pitch=23 speed=1.24 highpass_hz=1890 mid_hz=5670 mid_db=6 pan=~-.51,.13 width=.22,1.36 gain_db=~0:5,.25:3,.8:-7,1:-22 reverb=.18 decay=.21
+sfx bore fire at=hit+18ms dur=615ms pitch=10 highpass_hz=240 lowpass_hz=1970 pan=-.41,-.08 gain_db=1,-11,-34
+sfx seat crack at=hit+529ms dur=127ms speed=1.75 pitch=5 pan=-.52 lowpass_hz=2230 gain_db=-8 echo=.24 feedback=.12 echo_ms=22
+
+shot stone
+scene "Basalt lands" dur=1.06s seed=374
+mark hit 36ms
+sfx slab impact at=hit dur=765ms pitch=-8 drive=.29 gain_db=-5 lowpass_hz=1640
+sfx face crack at=hit+3ms dur=227ms pitch=-12 speed=.74 mid_hz=670 mid_db=3 gain_db=-7 reverb=.21 decay=.4
+sfx chips debris at=hit+27ms dur=565ms pitch=-4 pan=-.17,.35 width=1.5 gain_db=-4,-8,-19
+sfx floor rumble at=hit+24ms dur=864ms pitch=1 gain_db=-11,-14,-38
+
+shot spindle
+scene "Freewheel and pawl" dur=915ms seed=526
+mark hit 501ms
+sfx teeth metal at=hit-474ms dur=471ms pitch=13 highpass_hz=1950 pan=~-.27,.35 gain_db=-4,-16,-12,-24,-14,-29
+sfx spin zap at=hit-474ms dur=593ms pitch=-4 highpass_hz=380 lowpass_hz=3100 pan=-.22,.21 gain_db=-6,-5,-22
+sfx rollers debris at=hit-451ms dur=812ms speed=1.85 pitch=20 highpass_hz=860 lowpass_hz=5600 pan=~-.52,.47 gain_db=-9,-5,-12
+sfx ratchet crack at=hit-441ms dur=60ms speed=3 pitch=13 pan=-.16 gain_db=-7 echo=.72 feedback=.71 echo_ms=29
+sfx pawl crack at=hit dur=91ms speed=1.7 pitch=4 gain_db=-5 pan=.26
+sfx spring metal at=hit+2ms dur=156ms pitch=3 highpass_hz=1760 gain_db=-9,-33 pan=.27 reverb=.23 decay=.12
+
+shot lock
+scene "Locking plate" dur=887ms seed=894
+mark hit 270ms
+sfx rail debris at=hit-242ms dur=237ms reverse=true highpass_hz=420 lowpass_hz=3720 pan=~-.58,.21 gain_db=-20,-5
+sfx body impact at=hit dur=475ms speed=1.72 pitch=3 lowpass_hz=1320 pan=.09 gain_db=-4
+sfx plate metal at=hit+2ms dur=194ms pitch=-18 lowpass_hz=3100 gain_db=-4,-28 reverb=.22 decay=.19
+sfx pin crack at=hit+108ms dur=108ms pitch=-1 gain_db=-6 pan=.58
+sfx catch impact at=hit+117ms dur=223ms speed=3.2 pitch=17 lowpass_hz=1350 gain_db=-8 pan=.52
+sfx rebound crack at=hit+151ms dur=72ms pitch=-9 highpass_hz=530 gain_db=-14 pan=.31 reverb=.24 decay=.21
+
+shot thunder
+scene "Beyond the ridge" dur=1.87s seed=71
+mark hit 73ms
+sfx far thunder at=hit dur=1.67s pitch=-3 lowpass_hz=1120 mid_hz=378 mid_db=3 fade_in=32ms fade_out=455ms width=1.22 pan=~-.22,.36 gain_db=-4,-6,-10
+sfx roll rumble at=hit+68ms dur=1.65s pitch=4 mid_hz=206 mid_db=5 gain_db=~0:-13,.34:-7,.53:-14,.76:-8,1:-30
+sfx wake thunder at=hit+322ms dur=915ms pitch=5 lowpass_hz=1640 pan=.54,-.38 fade_in=35ms fade_out=370ms gain_db=-10,-21
+
+shot flux
+scene "Gather light" dur=1.26s seed=271
+mark hit 735ms
+sfx lift charge at=hit-715ms dur=719ms pitch=-5 gain_db=-5 pan=~-.66,.37,0 width=1.6,.12
+sfx dust glass at=hit-582ms dur=550ms pitch=-8 reverse=true gain_db=-8,-13,-18 fade_out=74ms pan=~.75,-.68
+sfx crest zap at=hit dur=178ms pitch=16 highpass_hz=1200 width=1.52 gain_db=-4,-15 echo=.36 echo_ms=59 feedback=.14
+sfx mist glass at=hit+18ms dur=217ms pitch=4 highpass_hz=2370 fade_in=17ms width=.65,1.7 gain_db=-7,-14,-24 reverb=.45 decay=.16
+sfx bloom whoosh at=hit-84ms dur=435ms pitch=-6 gain_db=-5,-18 lowpass_hz=670
+
+shot scree
+scene "Loose shale" dur=1.47s seed=39
+mark hit 33ms
+sfx ledge debris at=hit dur=1.32s pitch=1 gain_db=-4 width=.65 pan=~-.6,.22,.66 fade_out=244ms
+sfx dust fire at=hit+63ms dur=680ms pitch=2 highpass_hz=860 pan=-.41,.47 gain_db=-7,-22
+sfx stones debris at=hit+327ms dur=907ms pitch=-10 highpass_hz=140 lowpass_hz=2800 gain_db=-6,-13,-21 pan=.32,-.57
+
+shot outage
+scene "Core shutdown" dur=1.31s seed=315
+mark hit 64ms
+sfx relay crack at=hit dur=120ms speed=1.58 pitch=-2 lowpass_hz=3700 pan=-.25 gain_db=-7
+sfx core charge at=hit+8ms dur=910ms reverse=true pitch=-12 fade_in=38ms width=.22,1.52 lowpass_hz=1960 gain_db=-3
+sfx vent whoosh at=hit+233ms dur=804ms pitch=-12 gain_db=-11,-4,-16 lowpass_hz=810
+sfx coil metal at=hit+26ms dur=782ms pitch=-19 fade_in=42ms highpass_hz=62 lowpass_hz=635 gain_db=-10,-5,-22
+sfx off impact at=hit+860ms dur=289ms speed=1.27 pitch=-3 gain_db=-7 lowpass_hz=630 fade_out=123ms
+
+pass proof
+  inspect
+pass finish
+  audio --stems layers

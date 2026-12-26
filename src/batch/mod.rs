@@ -1,6 +1,7 @@
 //! Fan out to ordinary manual jobs, then meet at a durable review gate.
 //! The only operation that can authorize the next pass is commit_decision.
 //! A retry follows saved decisions, never infers consent from child state.
+mod audition;
 mod board;
 mod manifest;
 mod report;
@@ -28,6 +29,12 @@ pub(crate) const HELP: &str = "Twelve shots, one board, no server (run each line
   fx batch status studio
   fx batch approve studio proof --only strike,frost -s strike:blade.width=.62
   fx batch approve studio finish
+
+Hear twelve sound designs in board order
+  fx batch example --audio | fx batch run - -o foley --manual
+  fx batch audition foley -o listen
+  fx batch approve foley proof --only shield,lock -s shield:arc.pitch=-4 -s lock:pin.pan=.28
+  fx batch approve foley finish
 
 Open preview to compare shots. Find each scene, mix and artifact in report.
 For just one shot use fx status studio/shots/ink. Resolve scene and dir
@@ -61,7 +68,27 @@ Use fx batch check FILE first to validate snapshots without rendering.";
 pub(crate) enum Command {
     /// Print a self-contained, editable twelve-shot manifest to stdout
     #[command(after_help=HELP)]
-    Example,
+    Example {
+        /// Twelve procedural sound effects, then a pass with individual stems
+        #[arg(long)]
+        audio: bool,
+    },
+    /// Join the current board's masters losslessly, with a sample index
+    #[command(
+        after_help = "fx batch example --audio | fx batch run - -o foley --manual
+fx batch audition foley -o listen
+
+Requires an idle waiting or done batch with a mix per shot. Writes
+audition.wav and index.json. Leaves approvals and original files untouched."
+    )]
+    Audition {
+        /// Existing batch directory
+        #[arg(value_name = "BATCH_DIR")]
+        dir: PathBuf,
+        /// Fresh directory outside the batch
+        #[arg(short, long, value_name = "FRESH_DIR")]
+        out: PathBuf,
+    },
     /// Validate every shot, asset path and pass without rendering or keeping files
     #[command(after_help=AUTHOR)]
     Check {
@@ -190,9 +217,14 @@ impl Command {
     fn execute(self) -> Result<()> {
         let default_jobs = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
         let (mut batch, root, guard, pool) = match &self {
-            Self::Example => {
+            Self::Audition { dir, out } => return emit(audition::run(dir, out)?),
+            Self::Example { audio } => {
                 let mut out = io::stdout().lock();
-                out.write_all(include_bytes!("../../examples/studio.batch"))?;
+                out.write_all(if *audio {
+                    include_bytes!("../../examples/foley.batch")
+                } else {
+                    include_bytes!("../../examples/studio.batch")
+                })?;
                 return Ok(out.flush()?);
             }
             Self::Check { file } => {

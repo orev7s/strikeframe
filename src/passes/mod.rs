@@ -6,7 +6,7 @@ mod plan;
 mod report;
 mod work;
 
-pub(crate) use batch::{batch_cursor, preflight_approval, prepare};
+pub(crate) use batch::{batch_cursor, batch_file_crc, preflight_approval, prepare};
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
