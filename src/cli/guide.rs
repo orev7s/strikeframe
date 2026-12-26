@@ -30,20 +30,30 @@ pub(super) fn spec(args: &[String]) -> Result<Value> {
             "learn":"fx list for kinds. Group topics or keys with fx spec slash,impact,scene.fps. Use fx help COMMAND for options."
         }));
     }
-    let mut names = args.iter().flat_map(|arg| arg.split(',')).map(str::trim);
-    let k = names.next().unwrap();
     if args.len() > 1 || args[0].contains(',') {
         let mut topics = json!({});
-        for name in std::iter::once(k).chain(names) {
-            if name.is_empty() {
-                return Err("empty spec topic. Try fx spec slash.width,bolt.sweep".into());
+        let mut errors = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+        for name in args.iter().flat_map(|arg| arg.split(',')).map(str::trim) {
+            if !seen.insert(name) {
+                continue;
             }
-            if topics.get(name).is_none() {
-                topics[name] = topic(name)?;
+            match topic(name) {
+                Ok(answer) => topics[name] = answer,
+                Err(message) => errors.push(message),
             }
+        }
+        if let Some(first) = errors.first() {
+            // One structured diagnostic for the session stream or CLI stderr.
+            let mut reply = json!({"error":first,"partial":topics});
+            if errors.len() > 1 {
+                reply["errors"] = json!(errors);
+            }
+            return Ok(reply);
         }
         return Ok(topics);
     }
+    let k = args[0].trim();
     let answer = topic(k)?;
     Ok(if answer.is_string() {
         json!({k:answer})
@@ -54,6 +64,7 @@ pub(super) fn spec(args: &[String]) -> Result<Value> {
 
 fn topic(k: &str) -> Result<Value> {
     match k {
+        "" => Err("empty spec topic. Try fx spec slash.width,bolt.sweep".into()),
         "scene" => Ok(json!({
             "syntax":"scene \"Name\" dur=2s fps=60 size=900x600 bg=stage seed=1 bloom=.65",
             "limits":{"dur":"10ms..60s","fps":"1..240","size":"16..4096 per axis, up to 9 MP","seed":"unsigned 64-bit","bloom":"0..3"},
@@ -69,7 +80,8 @@ fn topic(k: &str) -> Result<Value> {
         })),
         "point" => Ok(json!({
             "syntax":"point ID X,Y,Z","units":"World coordinates -128..128. Y points up. A capsule is 2 units tall.",
-            "anchors":{"actor":[1.7,1,0],"target":[-1.7,1,0],"center":[0,1,0],"base":[1.7,0.02,0],"foot":[-1.7,0.02,0],"floor":[0,0.02,0]},
+            "anchors":Value::from_iter(strikeframe::scene::anchors().into_iter().map(|(k,v)| (k,json!(v.to_array())))),
+            "pixels":"fx project target actor -1,1,0 --size 900x600",
             "example":["point sky 0,5,-1","bolt arc from=sky to=target"],"edit":"-s sky.pos=1,6,0"
         })),
         "let" => Ok(json!({

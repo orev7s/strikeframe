@@ -92,6 +92,16 @@ impl Camera {
         ]
     }
 
+    /// Intersect a screen ray (upper-left origin, pixel centers at half integers)
+    /// with a horizontal plane. Only intersections in front of the eye count.
+    pub fn at_height(&self, [x, y]: [f32; 2], height: f32) -> Option<[f32; 3]> {
+        let ray = self.forward - (self.up / self.focal) * (y - self.center.y)
+            + (self.right / self.focal) * (x - self.center.x);
+        let depth = (height - self.eye.y) / ray.y;
+        let point = self.eye + depth * ray;
+        (depth > 0. && point.is_finite()).then_some([point.x, height, point.z])
+    }
+
     /// World direction toward the right edge of the image.
     #[inline]
     pub fn right(&self) -> [f32; 3] {

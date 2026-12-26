@@ -8,6 +8,7 @@ mod guide;
 mod import;
 pub(crate) mod layers;
 mod output;
+mod project;
 mod session;
 mod shot;
 #[cfg(test)]
@@ -42,6 +43,9 @@ pub fn run() -> ExitCode {
     if argv.len() == 1 {
         argv.push("--help".into());
     }
+    if argv.get(1).is_some_and(|s| s == "project") {
+        project::protect_tuples(&mut argv[2..]);
+    }
     let cli = match Cli::try_parse_from(argv) {
         Ok(cli) => cli,
         Err(e) if !e.use_stderr() => {
@@ -73,7 +77,16 @@ pub fn run() -> ExitCode {
                 .and_then(|_| out.flush())
                 .map_err(|e| e.to_string())
         }),
-        cmd => dispatch(cmd).and_then(|v| respond(&mut io::stdout().lock(), v)),
+        cmd => {
+            let spec = matches!(cmd, Command::Spec { .. });
+            match dispatch(cmd) {
+                Ok(reply) if spec && reply.get("error").is_some() => {
+                    let _ = respond(&mut io::stderr().lock(), reply);
+                    return ExitCode::FAILURE;
+                }
+                result => result.and_then(|v| respond(&mut io::stdout().lock(), v)),
+            }
+        }
     };
     if let Err(e) = result {
         let _ = writeln!(io::stderr(), "{}", failure(&e));
@@ -120,6 +133,7 @@ fn dispatch(command: Command) -> Result<Value> {
         Command::Pass(pass) => pass.run(),
         Command::List => Ok(guide::list()),
         Command::Spec { topics } => guide::spec(&topics),
+        Command::Project(query) => query.run(),
         Command::AssetInfo { path } => strikeframe::render::asset_info(&path),
         Command::Assemble(assembly) => assembly.run(),
         Command::Import(import) => import.run(),

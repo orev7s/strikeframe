@@ -36,6 +36,7 @@ fx list           presets and kinds          fx spec   scene language
 fx spec slash     effect and example         fx spec slash.width,sfx.pitch
 More commands     sheet  audio  render  sequence  atlas  asset-info  stop
 One timeline      fx assemble cut=@strike ice@36f=@frost -o pair
+Find pixels       fx project target actor -1,1,0 --size 900x600
 Local footage     fx import clip.mp4 -o take  →  fx frame take/scene.fx -o proof.png
 Blender HDR       fx layers shot.fx -a hit --transparent -o comp
 
@@ -63,12 +64,15 @@ pub(super) enum Command {
     List,
     /// Get the .fx syntax or details about a kind, e.g. slash or sfx
     #[command(
-        after_help = "Examples\n  fx spec\n  fx spec field,math\n  fx spec slash.width,bolt.sweep\n  fx spec scene.fps sfx.pitch sfx.fire\n\nUse fx list for kinds. Group topics with spaces or commas. For values in\na shot, use fx check FILE --show ID.KEY,ID.KEY."
+        after_help = "Examples\n  fx spec\n  fx spec field,math\n  fx spec slash.width,bolt.sweep\n  fx spec scene.fps sfx.pitch sfx.fire\n\nGroup topics with spaces or commas. A bad topic fails the group. Read\npartial on stderr for valid answers. Retry only the missing terms.\nUse fx list for kinds and fx check FILE --show ID.KEY,ID.KEY for shot values."
     )]
     Spec {
         /// Language topics, kinds or KIND.KEY settings
         topics: Vec<String>,
     },
+    /// Map stage points to pixels and frame fractions, or back to world positions
+    #[command(after_help = super::project::HELP)]
+    Project(super::project::Project),
     /// Validate a local GLB or OBJ and report bounds, parts and triangle counts
     #[command(
         after_help = "Example (POSIX shell)\n  printf '%s\\n' 'v -1 0 0' 'v 1 0 0' 'v 0 2 0' 'f 1 2 3' > shard.obj\n  fx asset-info shard.obj\n  fx spec mesh"

@@ -29,6 +29,8 @@ For a still, replace the plate line with `plate back path="clean take.png"`. Rem
 
 ## Place, animate and retime
 
+To land `pos=target` at pixel (306, 108) on this 450×300 plate, run `fx project target --size 450x300`. Its unplaced `uv` is (.452445, .659220). For each axis set the plate center to `desired_uv - scale × (uv - .5)`. At scale 1, use `fx frame shot.fx -a hit -s back.x=.727555 -s back.y=.200780 -o aimed.png`. Match `--reverse` on both commands if used. To keep placement at its defaults and pick a world point instead, run `fx project .68,.36 --size 450x300 --y 1`.
+
 ```sh
 fx frame shot.fx -a hit -s back.x=.68 -s back.y=.36 -o moved.png
 fx patch shot.fx back.x=~.68,.5,.45 back.scale=.8,1,1.1 -o animated.fx

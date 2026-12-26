@@ -15,8 +15,8 @@ use std::{
     path::{Path, PathBuf},
 };
 use strike_sound::Cue;
-pub use values::{Track, color, seconds, size, uint};
-use values::{boolean, moment, number, point, resolve};
+pub use values::{Track, color, point, seconds, size, uint};
+use values::{boolean, moment, number, resolve};
 pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,6 +65,24 @@ pub struct Scene {
 
 // The fluid checkpoints use about 220 bytes per cell at maximum occupancy.
 pub(crate) const MAX_FLOW_CELLS: usize = 12 * 256 * 256;
+
+/// Built-in point names available before a scene defines its own.
+pub fn anchors() -> HashMap<String, Vec3> {
+    let actor = Vec3::from_array(strike_stage::ACTOR);
+    let target = Vec3::from_array(strike_stage::TARGET);
+    let floor = Vec3::Y * 0.02;
+    [
+        ("actor", actor + Vec3::Y),
+        ("target", target + Vec3::Y),
+        ("center", Vec3::Y),
+        ("floor", floor),
+        ("foot", target + floor),
+        ("base", actor + floor),
+    ]
+    .into_iter()
+    .map(|(name, point)| (name.to_owned(), point))
+    .collect()
+}
 
 impl Scene {
     pub fn compile(doc: &Document, base: &Path) -> Result<Self> {
@@ -150,17 +168,7 @@ impl Scene {
             sounds: vec![],
             warnings: vec![],
         };
-        let mut points: HashMap<String, Vec3> = [
-            ("actor", [1.7, 1., 0.]),
-            ("target", [-1.7, 1., 0.]),
-            ("center", [0., 1., 0.]),
-            ("floor", [0., 0.02, 0.]),
-            ("foot", [-1.7, 0.02, 0.]),
-            ("base", [1.7, 0.02, 0.]),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), Vec3::from_array(v)))
-        .collect();
+        let mut points = anchors();
         for row in &rows {
             if row.kind == "point" {
                 let v = point(row.value("pos").ok_or("point needs a position")?, &points)
