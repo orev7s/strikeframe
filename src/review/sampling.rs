@@ -3,8 +3,7 @@
 use strikeframe::scene::{Kind, Result, Scene};
 
 const LIMIT: usize = 64;
-const TOO_MANY: &str =
-    "specify at most 64 review times. Split ranges (0f..63f) or use fx compare --all-frames";
+const TOO_MANY: &str = "specify at most 64 review times per command. Split ranges (e.g. -a 0f..63f). Only compare and layers support --all-frames";
 
 /// Resolve frame ranges on the first shot's clock. The second shot may be longer.
 pub fn times(scene: &Scene, marks: &[String], duration: f32) -> Result<Vec<f32>> {

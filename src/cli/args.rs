@@ -5,43 +5,51 @@ const GUIDE: &str = r#"{about}
 
 First shot
   fx new strike -o shot.fx
-  fx frame shot.fx -a hit --size 450x300 -o hit.png
+  fx frame shot.fx -a hit -o hit.png
+  fx inspect shot.fx --size 360x240 -o review
+Open review/sheet.png and play review/mix.wav. See review/report.json.
 
-Find IDs, read values and limits, try an edit, save and review
+Find controls, try with -s, save with patch
   fx check shot.fx --ids --audio
   fx check shot.fx --show blade.width,knock.gain_db
   fx frame shot.fx -s hit.at=550ms -a hit+2f -o later.png
   fx patch shot.fx hit.at=550ms -o later.fx
-  fx inspect later.fx --size 360x240 -o review
-  fx compare later.fx -s knock.gain_db=-8 --all-frames --size 360x240
-Open review/sheet.png and review/mix.wav. See review/report.json for flags.
+  fx check later.fx --audio
+  fx compare shot.fx -s knock.pitch=-5 --all-frames
 
-Iterate in memory (write to save)
-  printf '%s\n' 'show blade' 'set blade.width=.6' 'frame -o wide.png' | fx session shot.fx
-
-Twelve independent shots, one review board
+Twelve shots, one board. Review each preview before approval.
   fx batch example | fx batch run - -o studio --jobs 12 --manual
-  fx batch approve studio proof --only strike,frost -s strike:blade.width=.62
+  fx batch approve studio proof --only strike,frost
+  fx batch audition studio -o listen
+Play listen/audition.wav before accepting the two picks.
+  fx batch approve studio finish
+After interruption use fx batch resume studio.
 
 Restartable render (POSIX shell)
-  printf '%s\n' 'input shot.fx' 'pass cut' 'render -o clip.avi' > cut.plan
-  fx run cut.plan -o auto
-  fx run - -o gated --manual < cut.plan
-  fx status gated
-  fx approve gated cut
-Open previews before approval. After interruption use fx resume DIR.
+  fx run - -o cuts --manual <<'PLAN'
+input shot.fx
+pass cut
+render -o clip.avi
+PLAN
+  fx status cuts
+  fx approve cuts cut
+--manual exits after each pass for review. Omit to run unattended.
+Pause with fx stop cuts. Continue with fx resume cuts.
 
-fx help COMMAND   options and examples       fx --version
-fx list           presets and kinds          fx spec   scene language
-fx spec slash     effect and example         fx spec slash.width,sfx.pitch
-More commands     sheet  audio  render  sequence  atlas  asset-info  stop
-One timeline      fx assemble cut=@strike ice@36f=@frost -o pair
-Find pixels       fx project target actor -1,1,0 --size 900x600
-Local footage     fx import clip.mp4 -o take  →  fx frame take/scene.fx -o proof.png
-Blender HDR       fx layers shot.fx -a hit --transparent -o comp
+In-memory edits    fx session shot.fx
+Keep history       fx session shot.fx --journal take
+Reopen edits       fx session --resume take
+One command per line, one JSON reply. Save with write -o take.fx.
 
-Use - for stdin, fresh paths and -s ID.KEY=VALUE for temporary edits.
-JSON except help, version, batch example and bare fx new. Errors on stderr (session uses stdout).
+fx help COMMAND    options and examples       fx --version
+fx list            presets and kinds          fx spec   scene syntax
+fx spec slash      example and settings       fx spec slash.width,sfx.pitch
+fx project         stage pixels               fx asset-info   GLB, OBJ
+fx import          movie, PNG or WAV          fx assemble   one timeline
+Export             sheet  audio  render  sequence  atlas  layers (EXR)
+
+Use fresh paths. JSON except help, version, batch example and bare new.
+Errors on stderr. In-session errors use stdout.
 "#;
 
 #[derive(Parser)]
