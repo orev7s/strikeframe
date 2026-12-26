@@ -4,7 +4,7 @@ mod hdr;
 mod lighting;
 pub use hdr::{HdrFrame, HdrRenderer};
 mod mesh;
-pub use mesh::asset_info;
+pub use mesh::{GlbFootprint, asset_info};
 mod particles;
 mod paths;
 mod plate;

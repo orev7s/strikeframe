@@ -13,6 +13,7 @@ use std::{
 };
 
 mod glb;
+pub use glb::GlbFootprint;
 pub(super) use glb::animation::Motion;
 mod obj;
 

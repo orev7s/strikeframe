@@ -2,13 +2,19 @@
 use super::{Shot, store};
 use crate::{cli, passes};
 use rayon::prelude::*;
+use serde_json::Value;
 use std::{
     collections::HashSet,
     fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
 };
-use strikeframe::scene::{self, Document, Kind, Result, Scene, split};
+use strikeframe::{
+    render::GlbFootprint,
+    scene::{self, Document, Kind, Result, Scene, split},
+};
+
+const MIB: u64 = 1 << 20;
 
 struct Entry {
     name: String,
@@ -237,7 +243,7 @@ impl Manifest {
         let dir = root.join("shots").join(&e.name);
         passes::prepare(&dir, &source, base, &e.edits, &body, true)?;
         let (snapshot, _) = passes::batch_cursor(&dir)?;
-        let costs = estimate(&doc, &body)?;
+        let costs = estimate(&dir, &doc, &body)?;
         Ok(Shot {
             name: e.name.clone(),
             snapshot,
@@ -246,24 +252,110 @@ impl Manifest {
     }
 }
 
+// Look only at the prepared copy. A single asset across the entire plan
+// excludes alternate paths retained in the worker's cache after an edit.
+fn saved_glb(dir: &Path) -> Option<GlbFootprint> {
+    let text = read(store::regular(&dir.join("snapshot.json")).ok()?).ok()?;
+    let snapshot: Value = serde_json::from_str(&text).ok()?;
+    let assets = snapshot["assets"].as_object()?;
+    if assets.len() != 1 || snapshot.get("plates").is_some() {
+        return None;
+    }
+    let asset = assets.values().next()?;
+    let name = asset["name"].as_str()?;
+    if !name.eq_ignore_ascii_case("0000.glb") {
+        return None;
+    }
+    let folder = dir.join("assets");
+    store::directory(&folder).ok()?;
+    let file = store::regular(&folder.join(name)).ok()?;
+    let len = file.metadata().ok()?.len();
+    if len > MIB {
+        return None;
+    }
+    let mut data = Vec::with_capacity(len as usize);
+    file.take(len + 1).read_to_end(&mut data).ok()?;
+    if data.len() as u64 != len || u64::from(crc32fast::hash(&data)) != asset["crc"].as_u64()? {
+        return None;
+    }
+    GlbFootprint::estimate(&data)
+}
+
+fn media_bytes(s: &Scene, glb: Option<&GlbFootprint>, w: u32, h: u32, compare: bool) -> u64 {
+    let layers = s.layers.iter().filter(|l| l.kind == Kind::Mesh).count();
+    if layers == 0 {
+        return if s.plate.is_some() || s.layers.iter().any(|l| l.path.is_some()) {
+            96 * MIB
+        } else {
+            0
+        };
+    }
+    let pixels = u64::from(w * h);
+    let layers = layers.min(16) as u64;
+    let studio = s
+        .layers
+        .iter()
+        .any(|l| l.light.is_some() || (compare && l.kind == Kind::Light));
+    let (mut bytes, faces) = match glb.filter(|_| layers == 1) {
+        Some(model) => {
+            // Near clipping can produce two projected triangles per face.
+            // Include growth of the triangle and tile-index vectors.
+            let projected = model.triangles * 2;
+            let tiles = u64::from(w.div_ceil(32) * h.div_ceil(32));
+            let raster =
+                216 * projected.next_power_of_two() + 8 * (projected * tiles).min(4_000_000);
+            // An extremely compact file can still contain a large image
+            // or highly instanced model. Keep the old floor for those.
+            let resident = model.bytes + raster;
+            let floor = if model.bytes > 16 * MIB || model.triangles > 16_384 {
+                96 * MIB
+            } else {
+                0
+            };
+            (resident.max(floor), model.triangles)
+        }
+        None => (96 * MIB, (250_000 * layers).min(500_000)),
+    };
+    // Each layer may contribute even behind a translucent foreground.
+    // Match the renderer's last bounded Vec doublings, including up to four
+    // distinct subpixel responses per hit at non-coplanar edges.
+    let hits = (pixels * layers).min(9_000_000);
+    let capacity = hits.next_power_of_two().min(9_000_000);
+    bytes += 4 * pixels + 36 * capacity + layers * (160 << 10);
+    if studio {
+        bytes += 24 * capacity + layers * (128 << 10);
+        bytes += 56 * (4 * hits).next_power_of_two().min(2_000_000);
+        // Animated shadows can turn on mid-pass. Hard and soft lights share
+        // the same posed triangles and one visibility tree per mesh.
+        bytes += 36 * (2 * faces + 3 * layers);
+    }
+    // Retain the previous media allowance at megapixel sizes and above.
+    bytes.max(96 * pixels.min(MIB))
+}
+
 // Estimates affect admission only. The normal plan validator and renderer own
 // actual options, sample counts and dimensions. Recompute after gate edits.
-pub(super) fn estimate(source: &Document, body: &str) -> Result<Vec<u64>> {
+fn estimate(dir: &Path, source: &Document, body: &str) -> Result<Vec<u64>> {
     let mut doc = source.clone();
     let mut costs = vec![];
-    let mib = 1_u64 << 20;
+    let mesh = source.rows.iter().any(|r| r.kind == "mesh");
+    let glb = if mesh { saved_glb(dir) } else { None };
+    let mut rendered = false;
     for raw in body.lines() {
         let words = split(raw)?;
         let Some(verb) = words.first() else { continue };
         match verb.as_str() {
             "input" => continue,
             "pass" => {
-                costs.push(24 * mib);
+                rendered = false;
+                costs.push(24 * MIB);
                 continue;
             }
             "set" => {
                 doc = doc.patch(&words[1..])?;
-                continue;
+                if !mesh {
+                    continue;
+                }
             }
             _ => {}
         }
@@ -279,6 +371,8 @@ pub(super) fn estimate(source: &Document, body: &str) -> Result<Vec<u64>> {
             .map(|w| scene::size(&w[1]))
             .transpose()?;
         let (w, h) = match verb.as_str() {
+            // An edit-only pass also produces a fitted proof.
+            "set" => (360, 360),
             "audio" | "check" => (360, 240),
             "atlas" if !edits.iter().any(|e| e.starts_with("scene.size=")) => {
                 explicit.unwrap_or((192, 128))
@@ -292,14 +386,14 @@ pub(super) fn estimate(source: &Document, body: &str) -> Result<Vec<u64>> {
             .filter(|l| matches!(l.kind, Kind::Fire | Kind::Smoke | Kind::Ink))
             .map(|l| (l.grid * l.grid) as u64 * 220)
             .sum::<u64>();
-        let mut bytes = 16 * mib + u64::from(w * h) * (96 + 4 * masks) + flow;
+        let mut bytes = 16 * MIB + u64::from(w * h) * (96 + 4 * masks) + flow;
         if verb == "layers" {
             // A separate float RGBA bloom buffer, ZIP scanline batches,
             // manifest/receipt entries and the ordinary small PNG proof.
-            bytes += 16 * u64::from(w) * u64::from(h) + 40 * mib;
+            bytes += 16 * u64::from(w) * u64::from(h) + 40 * MIB;
         }
         if matches!(verb.as_str(), "inspect" | "compare" | "sheet") {
-            bytes += 40 * mib;
+            bytes += 40 * MIB;
         }
         if verb == "atlas" {
             // The last atlas row can have fewer than one row of empty
@@ -314,18 +408,24 @@ pub(super) fn estimate(source: &Document, body: &str) -> Result<Vec<u64>> {
             let frames = u64::from(s.frame_count());
             let cells = frames + flag("--columns").unwrap_or(frames) - 1;
             let atlas = 4 * cells * (u64::from(w) + border) * (u64::from(h) + border);
-            bytes += atlas.min(256 * mib);
+            bytes += atlas.min(256 * MIB);
         }
-        if s.plate.is_some() || s.layers.iter().any(|l| l.path.is_some()) {
-            bytes += 96 * mib;
-        }
+        // The same relative file in another command directory can occupy a
+        // second cache entry. Only discount the first standalone preview.
+        let preview = matches!(
+            verb.as_str(),
+            "frame" | "sheet" | "inspect" | "compare" | "set"
+        );
+        let model = glb.as_ref().filter(|_| preview && !rendered);
+        bytes += media_bytes(&s, model, w, h, verb == "compare");
+        rendered |= verb != "set";
         if !s.sounds.is_empty()
             && matches!(
                 verb.as_str(),
                 "inspect" | "compare" | "audio" | "render" | "sequence" | "atlas" | "check"
             )
         {
-            bytes += (s.duration.ceil() as u64) * 4 * mib;
+            bytes += (s.duration.ceil() as u64) * 4 * MIB;
         }
         if let Some(c) = costs.last_mut() {
             *c = (*c).max(bytes);
@@ -349,7 +449,7 @@ pub(super) fn revised_costs(dir: &Path, current: &str, edits: &[String]) -> Resu
         if words.first().is_some_and(|s| s == "pass") {
             if words[1] == current {
                 let mut costs = vec![0; passes];
-                costs.extend(estimate(&doc, &body[start..])?);
+                costs.extend(estimate(dir, &doc, &body[start..])?);
                 return Ok(costs);
             }
             passes += 1;

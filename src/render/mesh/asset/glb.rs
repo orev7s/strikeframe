@@ -278,6 +278,29 @@ struct Reader<'a> {
     texture_limit: usize,
 }
 impl Reader<'_> {
+    fn image_view(&self, i: usize, image: &ImageDef) -> Result<&View> {
+        if image.uri.is_some() || image.mime_type.as_deref() != Some("image/png") {
+            return Err(format!(
+                "image {i}: embed a PNG in a GLB bufferView, without a URI"
+            ));
+        }
+        let view = image
+            .buffer_view
+            .and_then(|id| self.doc.buffer_views.get(id))
+            .ok_or_else(|| format!("image {i}: missing GLB bufferView"))?;
+        if view.buffer != 0
+            || view.byte_stride.is_some()
+            || view.target.is_some()
+            || view.byte_offset > self.bin.len()
+            || view.byte_length > self.bin.len() - view.byte_offset
+        {
+            return Err(format!(
+                "image {i}: invalid PNG bufferView range, stride or target"
+            ));
+        }
+        Ok(view)
+    }
+
     fn textures(&self, model: &mut Model) -> Result<Vec<Texture>> {
         let d = &self.doc;
         if d.images.len() > 128 || d.samplers.len() > 1024 || d.textures.len() > 1024 {
@@ -295,25 +318,7 @@ impl Reader<'_> {
         let mut ranges = HashMap::new();
         let mut sources = Vec::new();
         for (i, image) in d.images.iter().enumerate() {
-            if image.uri.is_some() || image.mime_type.as_deref() != Some("image/png") {
-                return Err(format!(
-                    "image {i}: embed a PNG in a GLB bufferView, without a URI"
-                ));
-            }
-            let view = image
-                .buffer_view
-                .and_then(|id| d.buffer_views.get(id))
-                .ok_or_else(|| format!("image {i}: missing GLB bufferView"))?;
-            if view.buffer != 0
-                || view.byte_stride.is_some()
-                || view.target.is_some()
-                || view.byte_offset > self.bin.len()
-                || view.byte_length > self.bin.len() - view.byte_offset
-            {
-                return Err(format!(
-                    "image {i}: invalid PNG bufferView range, stride or target"
-                ));
-            }
+            let view = self.image_view(i, image)?;
             let key = (view.byte_offset, view.byte_length);
             // Repeated materials and even repeated image definitions can share one view.
             if let Some(&index) = ranges.get(&key) {
@@ -651,7 +656,7 @@ fn chunk<'a>(data: &mut &'a [u8], tag: &[u8; 4]) -> Result<&'a [u8]> {
     *data = rest;
     Ok(payload)
 }
-pub(super) fn parse(data: &[u8], texture_limit: usize) -> Result<Model> {
+fn reader(data: &[u8], texture_limit: usize) -> Result<Reader<'_>> {
     if data.len() < 12
         || &data[..4] != b"glTF"
         || word(&data[4..]) != 2
@@ -673,12 +678,89 @@ pub(super) fn parse(data: &[u8], texture_limit: usize) -> Result<Model> {
     if !chunks.is_empty() || len > bin.len() || bin.len() - len > 3 {
         return Err("unexpected GLB chunk or BIN length mismatch".into());
     }
-    Reader {
+    Ok(Reader {
         doc,
         bin: &bin[..len],
         texture_limit,
+    })
+}
+
+pub(super) fn parse(data: &[u8], texture_limit: usize) -> Result<Model> {
+    reader(data, texture_limit)?.build()
+}
+
+/// Admission hint for a small embedded GLB. The normal loader still validates
+/// the selected scene, animation, vertex data and complete PNG streams.
+pub struct GlbFootprint {
+    pub triangles: u64,
+    pub bytes: u64,
+}
+
+impl GlbFootprint {
+    pub fn estimate(data: &[u8]) -> Option<Self> {
+        if data.len() > 1 << 20 || word(data.get(12..16)?) > 64 << 10 {
+            return None;
+        }
+        let r = reader(data, texture::MAX_RESIDENT).ok()?;
+        let d = &r.doc;
+        if d.asset.version != "2.0"
+            || !d.extensions_used.is_empty()
+            || !d.extensions_required.is_empty()
+            || d.skins.is_some()
+            || d.nodes.len() > 256
+            || d.images.len() > 16
+        {
+            return None;
+        }
+        // Include every node instance, even in unselected scenes, and every
+        // triangle including degenerates. Never walk an unvalidated hierarchy.
+        let (mut faces, mut vertices) = (0, 0);
+        for id in d.nodes.iter().filter_map(|n| n.mesh) {
+            for p in &d.meshes.get(id)?.primitives {
+                let positions = r
+                    .stream(*p.attributes.get("POSITION")?, "POSITION")
+                    .ok()?
+                    .count;
+                let count = match p.indices {
+                    Some(id) => r.stream(id, "indices").ok()?.count,
+                    None => positions,
+                };
+                if p.mode.unwrap_or(4) != 4 || p.targets.is_some() || !count.is_multiple_of(3) {
+                    return None;
+                }
+                faces += count / 3;
+                vertices += positions;
+                if faces > MAX_FACES || vertices > MAX_VERTICES {
+                    return None;
+                }
+            }
+        }
+        let mut pixels = 0;
+        for (i, image) in d.images.iter().enumerate() {
+            let v = r.image_view(i, image).ok()?;
+            let png = &r.bin[v.byte_offset..][..v.byte_length];
+            let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
+            let (w, h) = decoder.read_header_info().ok()?.size();
+            if w > 4096 || h > 4096 {
+                return None;
+            }
+            pixels += (w * h) as usize;
+            if pixels > texture::MAX_PIXELS {
+                return None;
+            }
+        }
+        // Recently written sources may be read again while cached. Include
+        // vertex scratch, growing face storage, RGBA8 and parser/clip scratch.
+        let bytes = 2 * data.len()
+            + 2 * vertices * size_of::<Vertex>()
+            + faces.next_power_of_two() * size_of::<Face>()
+            + 4 * pixels
+            + (8 << 20);
+        (faces > 0).then_some(Self {
+            triangles: faces as u64,
+            bytes: bytes as u64,
+        })
     }
-    .build()
 }
 
 #[cfg(test)]

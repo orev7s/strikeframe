@@ -4,7 +4,7 @@ mod raster;
 mod shadow;
 mod texture;
 pub(super) use asset::Cache;
-pub use asset::asset_info;
+pub use asset::{GlbFootprint, asset_info};
 pub(super) use shadow::Shadows;
 
 use super::*;
