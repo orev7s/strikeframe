@@ -1,17 +1,17 @@
 STRIKEFRAME
 
-We’re building a VFX and sound design studio that a coding agent can run entirely from the terminal.
+What would it sound like to parry the moon?
 
-Imagine telling Claude Code or Codex to make a sword slash that tears through the air, throws gold sparks across the floor and lands with a metallic crack. Then you say, “Keep that red trail exactly the same. Make the impact feel twice as heavy without making it louder.”
+In the last shot of our demo, a moon swings down from the left. A gold arc catches it, the surface lights up and the moon spins back the way it came. You hear the crack at contact, then little pieces of stone falling away.
 
-That second request is the whole reason we’re building it.
+The fun part is asking for a second take.
 
-Strikeframe gives the agent an editable scene. The slash, sparks, light, air movement, impact, and falling debris can all be changed independently. They share a clock, so moving the moment of contact four frames later can move everything tied to it in one edit.
+“Catch it six frames earlier.”
 
-The engine is written in Rust and runs locally with a command called fx. An agent can start from built-in help, put a whole sequence of commands together, and render the actual result without opening a window. It gets a few important frames, sound timing, a comparison with the last version, and the files it needs to look closer. The goal is to spend as few tokens as possible repeating instructions and describing unchanged work.
+The catch has a name in the scene file. Move it once and the approach, flash, impact and rebound follow. You can make that edit yourself or ask a coding agent to do it. Both use the same local command, fx.
 
-You choose how independent the agent gets to be. It can work through several passes automatically, or show you each result and stop until you approve it. If the session dies halfway through a render, we want it to keep the finished work and pick up where it left off.
+Or take the opening sword strike and ask, “Make the hit sound heavier. Keep every pixel.” We dropped the impact five semitones and compared all 96 frames. The sound changed. Every frame matched.
 
-There’s a real 3D stage with lighting and depth. The idea is to let you bring models in from Blender or Sculta, make effects interact with their surfaces, and take the result straight into a game or a video. You get the editable project, transparent animation, sprite sheets, individual sound layers, or the finished clip.
+Strikeframe is a Rust tool for making visual effects and sound together. Give it twelve ideas and it can put them on one board, then wait. Pick two, hear them back to back and combine them in a single editable shot. You can bring in a model from Blender, try the effect over footage or take a transparent animation and its sound straight into a game.
 
-We’re building this as an open-source tool. The test is simple. Can a fresh coding agent get from an idea to something you’d actually ship, look at it, hear it, improve it and export it using only the CLI?
+The reel is eleven seconds long. The part I’d want to keep is the file that lets me change my mind.
