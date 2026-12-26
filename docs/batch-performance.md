@@ -1,0 +1,44 @@
+# Twelve-shot batch measurements
+
+On this shared eight-CPU host, the default batch made the [example board](../showcase/batch.png) in **438 ms** and finished both passes in **2.05 s**. Raising the cap to 12 reduced those medians to **333 ms** and **1.81 s**. The full run also used more CPU time and memory. Start with the default if other work is running.
+
+## Reproduce
+
+Use a release build on Linux with Python 3.9 or newer. The benchmark needs only the standard library, a writable temporary directory and the executable.
+
+```sh
+python3 tools/benchmark_batch.py target/release/fx --rounds 4 --full > results.json
+```
+
+Omit `--full` to run just the first two workloads. The script creates the scenes and assets locally, rotates the four modes after a warmup per mode and workload, and uses fresh processes and output directories. It records command arguments, replies, individual measurements, the executable digest and board hashes. Product checks and file counts run outside the timer.
+
+| Workload | Batch jobs or separate commands | Wall ms, median (range) | CPU s | Peak RSS MiB, median / max | Stdout bytes | Files MiB |
+|---|---|---:|---:|---:|---:|---:|
+| Proof | 1 | 1082 (1027–1252) | 0.87 | 34.4 / 34.4 | 586–587 | 1.69 |
+| Proof | Default | 438 (403–505) | 0.90 | 40.8 / 47.6 | 586 | 1.69 |
+| Proof | 12 | 333 (325–387) | 0.99 | 61.0 / 64.8 | 588 | 1.69 |
+| Proof | 12 × `frame` | 503 (487–544) | 1.09 | 33.4 / 33.6 | 2421 | 0.96 |
+| Mixed | 1 | 2402 (2361–2412) | 2.07 | 33.6 / 33.6 | 423 | 13.89 |
+| Mixed | Default | 841 (805–1157) | 2.25 | 51.3 / 53.2 | 422 | 13.89 |
+| Mixed | 12 | 648 (642–699) | 2.48 | 83.5 / 86.6 | 424 | 13.89 |
+| Mixed | 12 × `inspect` | 2320 (2061–2466) | 2.85 | 30.5 / 30.8 | 3355 | 13.10 |
+| Full | 1 | 6493 (6057–6638) | 5.86 | 96.5 / 96.7 | 852–853 | 25.15 |
+| Full | Default | 2054 (1934–2469) | 5.92 | 192.2 / 210.4 | 852 | 25.15 |
+| Full | 12 | 1811 (1455–1998) | 7.98 | 242.6 / 260.4 | 856 | 25.15 |
+| Full | 12 × `run` | 6449 (6074–6770) | 12.11 | 80.3 / 80.7 | 14243 | 23.82 |
+
+## What was timed
+
+- **Proof** runs `fx batch example`’s first pass with `--manual`. Each shot has its own time and one 384×256 PNG at one sample. The separate baseline renders the same frames from independently prepared scenes.
+- **Mixed** inspects three times (`hit-6f,hit,hit+12f`) at 288×192 and one sample. It keeps the first nine example shots and adds an audio-only airlock, a rotating OBJ with a sampled WAV in a nested directory, and two fire grids plus smoke. Each shot includes a stereo mix and timing report.
+- **Full** runs both example passes automatically. After proof, it inspects six times from start through hit to end at 450×300 with two samples, then renders a 900×600 still with four samples. Each separate `fx run` uses a matching two-pass plan. All cases retain the default 0.55-frame shutter.
+
+All 12 proof files, 81 mixed review files and 108 full-run files matched byte for byte across modes, including PNGs, WAVs and review JSON where applicable. The boards also matched across worker counts. Only batch writes the combined board and index. Both batch and `run` also save recovery data. The separate commands ran one at a time with their usual internal parallelism. On the small proof, twelve separate processes beat a single batch worker.
+
+## Reading the numbers
+
+Four warm-cache trials per cell used the same AArch64 Linux release build (`fdd4291dafa9`, SHA-256 prefix). Eight logical CPUs were available. One-minute system load averaged 18.25 at the start and 16.39 at the end. Other work shared the machine, so these ranges describe this run. Wall time covers launch through exit and stdout collection. Twelve separate `fx --version` invocations took 29.4 ms in total, with a median of 1.52 ms. No startup cost was subtracted.
+
+CPU is median total child user plus system time. RSS uses Linux `wait4` high-water marks, taking the largest process in a sequential set. Files are median logical output bytes. Stdout includes newlines and paths as printed. The temporary working directory was 101 bytes long. Batch prints absolute paths and one line per pass. Separate `frame` and `inspect` print relative paths here. Moving the test changes reply sizes.
+
+The pass reports showed peaks of 1, 4 and 12 jobs respectively. During warmups, sampling `/proc` every 2 ms observed up to 2, 5 and 13 process threads, and 9 in a separate command. A separate live check saw 12 active shots on seven successive status calls. Their recorded intervals overlapped for 286 ms. A 24-shot check using the same mixed scenes and seed variants admitted 10 concurrent reviews under the reported memory limit and 12 subsequent two-sample 480×320 stills. Treat `--jobs` as a cap.
