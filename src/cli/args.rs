@@ -35,6 +35,7 @@ fx help COMMAND   options and examples       fx --version
 fx list           presets and kinds          fx spec   scene language
 fx spec slash     effect and example         fx spec slash.width,sfx.pitch
 More commands     sheet  audio  render  sequence  atlas  asset-info  stop
+One timeline      fx assemble cut=@strike ice@36f=@frost -o pair
 Local footage     fx import clip.mp4 -o take  →  fx frame take/scene.fx -o proof.png
 Blender HDR       fx layers shot.fx -a hit --transparent -o comp
 
@@ -73,6 +74,9 @@ pub(super) enum Command {
         after_help = "Example (POSIX shell)\n  printf '%s\\n' 'v -1 0 0' 'v 1 0 0' 'v 0 2 0' 'f 1 2 3' > shard.obj\n  fx asset-info shard.obj\n  fx spec mesh"
     )]
     AssetInfo { path: PathBuf },
+    /// Collect local scenes and presets on one editable, portable timeline
+    #[command(after_help = super::assembly::HELP)]
+    Assemble(super::assembly::Assemble),
     /// Turn a local movie, still PNG or WAV into an editable scene and its assets
     #[command(after_help = super::import::HELP)]
     Import(super::import::Import),

@@ -1,5 +1,6 @@
 //! The same native command implementations serve one-shot and warm execution.
 mod args;
+mod assembly;
 mod check;
 mod export;
 pub(crate) use export::{Export, Frames};
@@ -120,6 +121,7 @@ fn dispatch(command: Command) -> Result<Value> {
         Command::List => Ok(guide::list()),
         Command::Spec { topics } => guide::spec(&topics),
         Command::AssetInfo { path } => strikeframe::render::asset_info(&path),
+        Command::Assemble(assembly) => assembly.run(),
         Command::Import(import) => import.run(),
         Command::Layers(layers) => layers.run(),
         Command::New {
