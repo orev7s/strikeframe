@@ -1,0 +1,72 @@
+// Twelve independent designs. Proof times follow each shot's own clock.
+shot strike  @strike
+shot eclipse @eclipse at=crest
+shot frost   @frost
+shot ink     @ink at=hit+24f
+shot rail    @rail at=hit+7f
+shot fire    @inferno at=hit+26f
+shot seal    @seal at=crest jade.value=#41e5bc
+shot storm   @storm at=hit+2f hit.at=780ms
+
+// Or author a new shot directly. Each scene owns its IDs and sound.
+shot pearl at=hit-2f
+scene "Solar pearl" dur=2.2s seed=702
+mark hit 900ms
+point sun .08,3.04,0
+let gold #ffa632
+vortex orbit at=145ms dur=850ms pos=sun color=$gold accent=ffffbd radius=~2.2,1.48,.62,.1 speed=.62 bend=3 count=56 width=.027
+orb core at=200ms dur=810ms pos=sun color=ff530c accent=ffeb70 radius=~0:.03,.68:.82,.87:1.15,1:.02 speed=2.2 width=.095 blend=over spill=.56
+light sheen at=375ms dur=776ms pos=center y=.98 color=$gold radius=3.72 power=~0,.49,1.32,0
+ring corona at=395ms dur=673ms pos=sun color=$gold accent=fff7a8 radius=~0:1.92,.71:1.33,1:1.85 width=.031
+rays flares at=hit-180ms dur=320ms pos=sun color=$gold spread=180 radius=2.18 width=.028 count=43
+wave pulse at=hit pos=floor dur=480ms color=$gold radius=3.2 width=.09
+sfx rise charge at=160ms dur=736ms gain_db=-8 pitch=4
+sfx chime metal at=hit dur=580ms gain_db=-7 pitch=-6 reverb=.26 decay=.27
+sfx kick impact at=hit dur=420ms pitch=6 gain_db=-5
+
+shot fault at=hit+11f
+scene "Break line" dur=1.9s seed=54
+mark hit 530ms
+let lava #ff4a17
+trail fuse from=base to=foot at=hit-280ms dur=371ms color=$lava width=.081 sweep=.67 bend=.25
+cracks fault at=hit dur=910ms pos=foot color=$lava accent=ffde68 width=.046 count=23 radius=2.26 spill=.91
+shards stone at=hit+1f dur=984ms pos=foot color=9b3421 accent=ff8428 count=53 width=.21 speed=8.2 spread=65 direction=0,1,-.26 gravity=19 drag=2.5
+sparks spall at=hit dur=710ms pos=foot color=ff9129 accent=ffeb99 count=77 width=.025 speed=14 spread=76 direction=0,1,0 gravity=19 drag=3.9
+dust ash at=hit+1f dur=970ms pos=foot color=a56b53 width=.22 count=26 speed=3.3 drag=1.22
+sfx thump impact at=hit dur=710ms gain_db=-4 pitch=-6
+sfx grit debris at=hit+36ms dur=990ms gain_db=-8 width=1.6 pitch=-3
+sfx split crack at=hit dur=210ms gain_db=-8 pitch=-5
+
+shot iris at=hit-6f
+scene "Violet gate" dur=2.8s seed=216
+mark hit 1050ms
+let violet #a046ff
+point gate -.22,2.48,-1.42
+portal throat at=130ms dur=1240ms pos=gate color=$violet accent=fa9aff radius=~0:.06,.36:1.19,.72:1.79,1:.01 speed=1.4 width=.19 warp=.37 spill=.62 blend=over
+light glow at=320ms dur=1.19s pos=target y=.64 color=$violet radius=3.16 power=~0,.38,1.07,0
+field iris at=275ms dur=1010ms pos=gate color=ff86ea radius=~0:.1,.67:2.22,1:.02 angle=-95,105 expr="smoothstep(.78,.88,r)*smoothstep(1,.89,r)*exp(-5*abs(sin(16*a+17*r)))" power=2.17
+vortex motes at=260ms dur=1030ms pos=gate color=$violet accent=ffa6dd radius=~2.89,2.24,2.7,.12 speed=.57 bend=2.45 count=84 width=.021
+wave wake at=hit dur=465ms pos=foot color=$violet width=.056 radius=2.24
+sfx draw whoosh at=225ms dur=805ms gain_db=-5 pitch=-8 pan=~.5,-.4
+sfx snap zap at=hit dur=360ms gain_db=-9 pitch=-7 echo=.21 echo_ms=95
+sfx return rumble at=hit dur=835ms gain_db=-5
+
+shot tide at=hit+12f
+scene "Spring tide" dur=2.1s seed=391
+mark hit 725ms
+let sea #16dda9
+wave draw at=hit-477ms dur=450ms pos=base color=$sea width=.059 radius=1.47
+wave wake at=hit-4f dur=733ms pos=foot color=$sea accent=adfff2 radius=2.65 width=.068 jitter=.012
+wave echo at=hit+4f dur=615ms pos=foot color=8cffff radius=1.78 width=.042
+ring rim at=hit-51ms dur=677ms pos=foot plane=ground color=$sea radius=~.01,1.97,2.42 y=~.12,.87,1.45 width=.049
+vortex wisps at=hit-145ms dur=910ms pos=foot color=$sea accent=c0fffc radius=~.31,2.25,1.37 y=~.15,1.08,3.42 bend=2.97 count=77 width=.033 speed=.47
+sparks foam at=hit dur=922ms pos=foot color=59f9db accent=fff count=58 speed=9.1 gravity=13 drag=2.9 spread=78 direction=0,1,0
+sfx pull wind at=195ms dur=562ms gain_db=-6 pitch=8 highpass_hz=740
+sfx ring glass at=hit dur=820ms gain_db=-8 pitch=6 reverb=.31 decay=.3
+sfx swell whoosh at=hit dur=641ms gain_db=-6 pitch=-2 width=1.56
+
+pass proof
+  frame -a {at} --size 384x256
+pass finish
+  inspect -a 0,hit-16f,hit,hit+12f,hit+24f,end --size 450x300 --samples 2
+  frame -a {at} --size 900x600 --samples 4 -o hero.png

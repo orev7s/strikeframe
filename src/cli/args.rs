@@ -19,6 +19,10 @@ Open review/sheet.png and review/mix.wav. See review/report.json for flags.
 Iterate in memory (write to save)
   printf '%s\n' 'show blade' 'set blade.width=.6' 'frame -o wide.png' | fx session shot.fx
 
+Twelve independent shots, one review board
+  fx batch example | fx batch run - -o studio --jobs 12 --manual
+  fx batch approve studio proof --only strike,frost -s strike:blade.width=.62
+
 Restartable render (POSIX shell)
   printf '%s\n' 'input shot.fx' 'pass cut' 'render -o clip.avi' > cut.plan
   fx run cut.plan -o auto
@@ -33,7 +37,7 @@ fx spec slash     effect and example         fx spec slash.width,sfx.pitch
 More commands     sheet  audio  render  sequence  atlas  asset-info  stop
 
 Use - for stdin, fresh paths and -s ID.KEY=VALUE for temporary edits.
-JSON except help, version and bare fx new. Errors on stderr (session uses stdout).
+JSON except help, version, batch example and bare fx new. Errors on stderr (session uses stdout).
 "#;
 
 #[derive(Parser)]
@@ -46,6 +50,9 @@ pub(super) struct Cli {
 
 #[derive(Subcommand)]
 pub(super) enum Command {
+    /// Author, review and refine independent shots in parallel
+    #[command(subcommand, after_help = crate::batch::HELP)]
+    Batch(crate::batch::Command),
     #[command(flatten)]
     Pass(crate::passes::Command),
     /// Discover built-in presets, visual effects and sounds
@@ -96,11 +103,18 @@ pub(super) enum Command {
     Work(Work),
     /// Keep a scene and renderer warm. Feed one command per line on stdin
     #[command(
-        after_help = "Example with the strike preset (POSIX shell)\n  printf '%s\\n' 'show blade' 'checkpoint v1' 'set blade.width=.5' 'frame -o test.png' 'undo' 'rollback v1' 'write -o copy.fx' 'quit' | fx session shot.fx\n\nOmit the input file in commands. Type help for details. Each reply is one\nJSON line on stdout, including errors. EOF discards unsaved edits. For\nrestartable jobs use fx help run."
+        after_help = "Examples with the strike preset (POSIX shell)\n  printf '%s\\n' 'show blade' 'frame -o test.png' | fx session shot.fx\n  printf '%s\\n' 'checkpoint v1' 'set blade.width=.5' | fx session shot.fx --journal take\n  printf '%s\\n' 'status' 'undo' 'redo' 'write -o copy.fx' | fx session --resume take\n\nOmit the input file in commands. Type help for details. One JSON line per\ncommand, including errors. By default EOF drops unsaved edits. A journal\nkeeps edits and history, leaves the input untouched and links assets in\nplace. Use write -o to save a copy. For restartable renders see fx help run."
     )]
     Session {
         /// Source scene. Stdin is reserved for commands
-        file: PathBuf,
+        #[arg(required_unless_present = "resume", conflicts_with = "resume")]
+        file: Option<PathBuf>,
+        /// Keep edits and history in a fresh local directory
+        #[arg(long, value_name = "DIR", requires = "file", conflicts_with = "resume")]
+        journal: Option<PathBuf>,
+        /// Reopen an editing journal
+        #[arg(long, value_name = "DIR")]
+        resume: Option<PathBuf>,
     },
 }
 

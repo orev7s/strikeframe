@@ -1,6 +1,6 @@
 # Durable passes
 
-Use `fx run` when you want to review a series of edits or recover work after an interruption. The [example plan](../examples/strike.plan) checks a timeline, changes the impact, then publishes an AVI, a master WAV and separate sound layers. Direct exports and `fx session` do not create recovery checkpoints.
+Use `fx run` when you want to review a series of edits or recover work after an interruption. The [example plan](../examples/strike.plan) checks a timeline, changes the impact, then publishes an AVI, a master WAV and separate sound layers. A [session journal](session.md) keeps interactive edits and undo history. If a direct or session export is interrupted, rerun that export from the beginning.
 
 ## Choose how to continue
 

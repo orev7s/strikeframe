@@ -2,13 +2,13 @@
 //! Detailed per-frame measurements live alongside the rendered media.
 mod edits;
 mod measure;
-mod picture;
+pub(crate) mod picture;
 mod sampling;
 mod sound;
 
-pub use sampling::times;
 use measure::{Delta, GUIDE};
 use picture::{GOLD, MINT, MUTED, Sheet};
+pub use sampling::times;
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use strike_sound::SAMPLE_RATE;
@@ -46,12 +46,24 @@ fn number(x: f32) -> f64 {
 
 // Share the real mix diagnostics between inspect and the file-free audio check.
 // A nominal cue duration cannot predict a sample trim or a reverb tail.
-fn audio_flags(scene: &Scene, r: &strike_sound::MixReport, out: &mut Value, flags: &mut Vec<&'static str>) {
-    let trimmed: Vec<_> = r.cues.iter().filter(|c| c.truncated).map(|c| &c.id).collect();
+fn audio_flags(
+    scene: &Scene,
+    r: &strike_sound::MixReport,
+    out: &mut Value,
+    flags: &mut Vec<&'static str>,
+) {
+    let trimmed: Vec<_> = r
+        .cues
+        .iter()
+        .filter(|c| c.truncated)
+        .map(|c| &c.id)
+        .collect();
     if !trimmed.is_empty() {
         flags.push("audio_tail_trimmed");
         out["truncated"] = json!(trimmed);
-        out["hint"] = json!("Lengthen scene.dur or shorten the named cues or decay. Run fx check FILE --audio.");
+        out["hint"] = json!(
+            "Lengthen scene.dur or shorten the named cues or decay. Run fx check FILE --audio."
+        );
     }
     if r.limited_frames > 0 {
         flags.push("limited");
@@ -243,7 +255,9 @@ pub fn compare_all(
         let mut data = summary.clone();
         data["view"] = view_info(view);
         data["duration_s"] = json!(a.duration);
-        data["comparison"] = json!("Zero-based export frames. rgba_equal compares straight RGBA bytes. changed_frames counts any premultiplied sRGB or alpha byte difference. Audio compares the complete stereo PCM24 mix.");
+        data["comparison"] = json!(
+            "Zero-based export frames. rgba_equal compares straight RGBA bytes. changed_frames counts any premultiplied sRGB or alpha byte difference. Audio compares the complete stereo PCM24 mix."
+        );
         report(dir, &data)?;
         summary["report"] = json!(dir.join("report.json"));
     }

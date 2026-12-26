@@ -22,6 +22,10 @@ use std::{
 };
 use strikeframe::{render::Engine, scene::Result};
 
+pub(crate) fn preset_source(name: &str) -> Result<&'static str> {
+    guide::preset(name)
+}
+
 pub fn run() -> ExitCode {
     let mut argv = std::env::args_os().collect::<Vec<_>>();
     if argv.iter().skip(1).any(|s| s.to_str().is_none()) {
@@ -52,7 +56,12 @@ pub fn run() -> ExitCode {
         }
     };
     let result = match cli.command {
-        Command::Session { file } => session::run(&file, io::stdin().lock(), io::stdout().lock()),
+        Command::Batch(cmd) => cmd.run(),
+        Command::Session {
+            file,
+            journal,
+            resume,
+        } => session::start(file.as_deref(), journal.as_deref(), resume.as_deref()),
         Command::New {
             preset, out: None, ..
         } => guide::preset(&preset).and_then(|text| {
