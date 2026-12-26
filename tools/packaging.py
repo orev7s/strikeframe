@@ -18,23 +18,39 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {"aarch64-unknown-linux-musl": 183, "x86_64-unknown-linux-musl": 62}
+# Name media explicitly so rendering another preview never adds it to the release.
 COMMON = """
-    LICENSE README.md skills/strikeframe/SKILL.md docs/*.md
-    tools/benchmark.py
-    showcase/*.mp4 showcase/*.png showcase/*.wav
-    showcase/first-use/*.fx showcase/first-use/*.png
-    showcase/interop/*.glb showcase/interop/*.fx showcase/interop/*.mp4 showcase/interop/*.png
+    LICENSE README.md skills/strikeframe/SKILL.md docs/**/*.md
+    tools/benchmark.py tools/benchmark_batch.py tools/fixtures/corona.fx
+    tools/blender_composite.py tools/reel.py
+    examples/airlock.fx examples/eclipse.fx examples/frost.fx examples/inferno.fx
+    examples/ink.fx examples/rail.fx examples/seal.fx examples/storm.fx examples/strike.fx
+    examples/foley.batch examples/studio.batch examples/strike.plan
+    examples/*/**/*.fx examples/*/**/*.glb
+    showcase/README.md showcase/reel.mp4 showcase/reel.png
+    showcase/airlock.png showcase/airlock.wav showcase/ascension.mp4 showcase/ascension.png
+    showcase/batch.png showcase/blender.png showcase/bloom.png showcase/eclipse.mp4
+    showcase/eclipse.png showcase/foley.png showcase/foley.wav showcase/frost.mp4
+    showcase/inferno.mp4 showcase/inferno.png showcase/ink.mp4 showcase/ink.png
+    showcase/layers.png showcase/moonfall.mp4 showcase/moonfall.png showcase/prism.mp4
+    showcase/rail.mp4 showcase/seal.mp4 showcase/storm.mp4 showcase/strike.mp4
+    showcase/strike.png showcase/sunwing.mp4 showcase/sunwing.png showcase/tidefan.png
+    showcase/first-use/Heavy.fx showcase/first-use/Late.fx showcase/first-use/Moon.fx
+    showcase/first-use/Moon.png showcase/first-use/Timing.png
+    showcase/game-kit/README.md showcase/game-kit/atlas.png
+    showcase/game-kit/manifest.json showcase/game-kit/mix.wav
+    showcase/interop/azimuth.glb showcase/interop/geometry.png showcase/interop/interop.mp4
+    showcase/interop/lock.fx showcase/interop/vane.glb
     showcase/prism/README.md showcase/prism/prism.fx.in
 """
-OPTIONAL = """
-    tools/reel.py tools/blender_composite.py tools/benchmark_batch.py showcase/README.md
-    showcase/game-kit/README.md showcase/game-kit/*.fx showcase/game-kit/atlas.png
-    showcase/game-kit/manifest.json showcase/game-kit/mix.wav
+EXTRA_INPUTS = """
+    examples/**/*.fx.in examples/**/*.plan examples/**/*.batch
+    examples/**/*.obj examples/**/README.md
 """
-INPUTS = ("*.fx", "*.fx.in", "*.plan", "*.batch", "*.glb", "*.obj", "*.wav", "*.png", "README.md")
 SOURCE = """
     Cargo.toml Cargo.lock build.rs src/**/*.rs tests/**/*.rs
-    tools/packaging.py tools/packaging-musl.txt
+    tests/test_packaging.py tools/packaging.py tools/packaging-musl.txt
+    showcase/PROJECT-IDEA.txt
 """
 # Reject common home paths and credentials without printing the matching data.
 PRIVATE = re.compile(
@@ -55,9 +71,19 @@ def collect(patterns, *, optional=False):
         for path in paths:
             relative = path.relative_to(ROOT)
             if (not path.is_file() or path.resolve() != path
-                    or any(part.startswith(".") or part == "target" for part in relative.parts)):
+                    or any(part.startswith(".") or part in {"target", "out", "dist", "__pycache__"}
+                           for part in relative.parts)):
                 raise ValueError(f"unsafe release input: {relative}")
             files[relative.as_posix()] = path.read_bytes()
+    return files
+
+
+def shared_inputs():
+    files = collect(COMMON) | collect(EXTRA_INPUTS, optional=True)
+    # build.rs embeds every top-level preset, including untracked local drafts.
+    for path in (ROOT / "examples").glob("*.fx"):
+        if path.relative_to(ROOT).as_posix() not in files:
+            raise ValueError(f"unlisted embedded preset: {path.name}")
     return files
 
 
@@ -170,14 +196,8 @@ def main():
     if not re.fullmatch(r"[0-9][0-9A-Za-z.+-]*", version):
         parser.error("unexpected workspace version")
     stem = "strikeframe-" + version
-    common = collect(COMMON) | collect(OPTIONAL, optional=True)
-    for tree in ("examples", "tools/fixtures"):
-        patterns = " ".join(f"{tree}/**/{name}" for name in INPUTS)
-        common.update(collect(patterns, optional=True))
-    for required in ("examples/strike.fx", "examples/studio.batch", "tools/fixtures/corona.fx"):
-        if required not in common:
-            parser.error(f"missing release input: {required}")
-    source = collect(SOURCE) | collect("showcase/PROJECT-IDEA.txt", optional=True)
+    common = shared_inputs()
+    source = collect(SOURCE)
     for crate in workspace["members"]:
         if not re.fullmatch("crates/[a-z0-9_-]+", crate):
             parser.error(f"unexpected workspace member: {crate}")

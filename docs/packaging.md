@@ -1,6 +1,20 @@
 # Local builds and archives
 
-To use a binary archive, unpack the folder for your Linux CPU and run `./fx help` inside it. The executable contains the preset library. Keep the examples and their relative asset paths together when editing them. Keep the license and notice files with any redistributed binary.
+## Run a Linux binary
+
+Check the archive against the supplied `SHA256SUMS` and unpack the folder for your CPU. For example, with the AArch64 archive and checksums in the same directory, run the following. On x86-64, change `aarch64` to `x86_64`.
+
+```sh
+package=strikeframe-0.1.0-aarch64-unknown-linux-musl
+grep "  $package.tar.gz$" SHA256SUMS | sha256sum -c -
+tar -xzf "$package.tar.gz"
+cd "$package"
+./fx help
+```
+
+The executable contains the presets and both twelve-shot examples. To try the [quickstart](../README.md) from another directory, run `export PATH="$PWD:$PATH"` from the unpacked folder. Confirm `fx help` says Strikeframe. Keep editable scenes beside their assets. Keep the license and notices with any redistributed binary.
+
+The binary runs offline on the CPU. Python, FFmpeg and Blender are optional. The included [reel](../showcase/README.md) and [game kit](../showcase/game-kit/README.md) are ready to use. Rebuilding the reel requires Python and FFmpeg. Only the [Blender helper](blender.md) requires Blender.
 
 ## Build from source
 
@@ -23,13 +37,17 @@ The tests include the CLI, integration suites and Rustdoc examples. To exercise 
 
 ## Make a local release
 
-These steps are for maintainers using a POSIX shell. Start in a clean source tree. Python 3.11+ with the standard library can make the source archive alone.
+Start in a clean source tree with a POSIX shell and Python 3.11+ (standard library). Use a new or empty output directory each time. First test the file rules and take a source snapshot.
 
 ```sh
+python3 tests/test_packaging.py
 python3 tools/packaging.py --out dist/source
+mkdir "release tree"
+tar -xzf dist/source/*-source.tar.gz --strip-components=1 -C "release tree"
+cd "release tree"
 ```
 
-For a standalone executable, install the desired Rust target and fetch its locked dependencies once. This example uses AArch64. For x86-64 set `target=x86_64-unknown-linux-musl` instead.
+Run the workspace checks above inside the snapshot. Install the desired Rust target and fetch its locked dependencies once. This example uses AArch64. For x86-64 set `target=x86_64-unknown-linux-musl` instead.
 
 ```sh
 target=aarch64-unknown-linux-musl
@@ -48,15 +66,16 @@ export CARGO_ENCODED_RUSTFLAGS="$(printf '%s\037%s' \
 cargo build --workspace --release --offline --locked --target "$target"
 python3 tools/packaging.py --out "dist/$target" \
   --binary "$target" "target/$target/release/fx"
-```
-
-Supply `--binary TARGET PATH` twice in one invocation to package both prebuilt targets with one source archive. The packager gets the workspace version from Cargo.toml. For binaries it reads offline Cargo metadata, cached crate notices and the matching rustup toolchain's standard library notices. Review the bundled musl 1.2.5 notice when changing toolchains.
-
-Each invocation needs a new or empty output directory. The script checks local documentation links, rejects symlinked inputs and common private paths, checks the ELF architecture and dynamic dependencies, and normalizes archive order, ownership, modes and timestamps. Update its file allowlist for any new asset location. Inspect the actual contents and confirm they match the intended release inputs. A file check alone cannot establish which source produced a binary.
-
-```sh
+cmp ../dist/source/*-source.tar.gz "dist/$target/"*-source.tar.gz
 (cd "dist/$target" && sha256sum -c SHA256SUMS)
 for file in "dist/$target"/*.tar.gz; do tar -tzf "$file"; done
 ```
 
-Before distribution, rebuild from the extracted source, run the workspace tests and exercise each unpacked executable on its target or under a suitable emulator. Test `fx help` and the [first shot](../README.md#first-shot) from a different working directory with no encoder installed.
+Supply `--binary TARGET PATH` twice in one invocation to package both targets with one source archive. The packager gets the workspace version from Cargo.toml. For binaries it reads offline Cargo metadata for that target, cached crate notices and the matching Rust toolchain's standard library notices. Review the bundled musl 1.2.5 notice when changing toolchains.
+
+## Review the contents
+
+- The packager reads files on disk, including untracked changes. Keep private notes, local credentials, test runs and unfinished work outside the input folders.
+- Markdown guides under `docs/`, scenes and GLB models in example subfolders, plans, batches, OBJ models, scene templates and example READMEs are discovered by file type. List each top-level preset explicitly in `COMMON` because the build embeds every top-level `.fx` file. List new preview media, WAV or PNG inputs and helper scripts there too.
+- Check the file lists against your intended sources. The script rejects symlinks, hidden inputs, common private paths, some credential patterns, broken local documentation links, mismatched ELF architectures and dynamic dependencies. It cannot catch every secret or establish which source produced a binary.
+- Exercise each unpacked executable on its target or under a suitable emulator. Run `fx help` and the quickstart from a different directory with no encoder installed. Open the inspection sheet and listen to the mix before distribution.
