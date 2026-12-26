@@ -1,0 +1,27 @@
+{
+  "machine": "aarch64",
+  "system": "Linux",
+  "cpus": [
+    0,
+    1,
+    2,
+    3
+  ],
+  "threads": {
+    "RAYON_NUM_THREADS": "4",
+    "OMP_NUM_THREADS": "4",
+    "OPENBLAS_NUM_THREADS": "1"
+  },
+  "input_sha256": {
+    "brief.md": "54adc20486c508b12058ad49b04fc8959184baeaa742fd35c01878b5ca24e652",
+    "methods.md": "03da0fedbd43790a4d4ee05156f6da3c3590136ebb56f6a7ce5647d71eac8102",
+    "plate.png": "5cdc0ade5f2cef4e6dd6908727bfeff43aab212081a914ad2cfbff57c5706775",
+    "jewel.glb": "964101a53726906cda33b2561318b2093ac3a66504ef70a104d6fc6edb6782ac",
+    "poses.png": "4dfc42c45ed20bdd4a52b00c880ce5f7ff4ce8dd95e6171866b8bc2e66e28584",
+    "fx/shot.fx": "8eec8db80c94907b19aededae72f5140570ea6638096dc095220d33099f2fc53",
+    "blender/shot.py": "442b05ba3b82c92b12a3ab858645f7dee56fac85e158a26523f616402d9b5ea2"
+  },
+  "fx_sha256": "3d20185525fad7da0bb3297d1cb9b153abf4786d1c3553f474449f5d0c8337cd",
+  "blender_launcher_sha256": "3ac7e0aa4b2560a40dfc31ba294cc8a344ba473ca2f94b5935f0e61204f4f27a",
+  "blender_sha256": "486cb57f2eb6ad2afa6a7e16ef8eb19c6886c2572921e47608a9e301a5f20704"
+}

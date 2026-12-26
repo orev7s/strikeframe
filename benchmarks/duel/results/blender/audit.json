@@ -1,0 +1,211 @@
+{
+  "artist": "blender",
+  "ledger_sha256": "f5308720faf19d0ed42bb924a7ec68a23143a184e5f1f4485acba1ec6a5c1841",
+  "source_sha256": "442b05ba3b82c92b12a3ab858645f7dee56fac85e158a26523f616402d9b5ea2",
+  "encoding": "o200k_base",
+  "tiktoken": "0.12.0",
+  "final_source_tokens": 5043,
+  "start_utc": "2026-12-26T21:59:49.649118+00:00",
+  "first_visible": {
+    "event": 6,
+    "utc": "2026-12-26T22:02:29.055971+00:00",
+    "elapsed_s": 159.406860356
+  },
+  "first_review": {
+    "event": 7,
+    "utc": "2026-12-26T22:02:34.688022+00:00",
+    "elapsed_s": 165.038898479
+  },
+  "final_review": {
+    "event": 20,
+    "utc": "2026-12-26T22:06:45.168051+00:00",
+    "elapsed_s": 415.518932029
+  },
+  "complete": {
+    "event": 21,
+    "utc": "2026-12-26T22:06:51.002508+00:00",
+    "elapsed_s": 421.35339036
+  },
+  "through_first_visible": {
+    "calls": 6,
+    "native_processes": 4,
+    "errors": 1,
+    "capped": 0,
+    "input_tokens": 5363,
+    "output_tokens": 3527,
+    "combined_tokens": 8890
+  },
+  "after_first_visible": {
+    "calls": 15,
+    "native_processes": 6,
+    "errors": 0,
+    "capped": 0,
+    "input_tokens": 2608,
+    "output_tokens": 3627,
+    "combined_tokens": 6235
+  },
+  "total": {
+    "calls": 21,
+    "native_processes": 10,
+    "errors": 1,
+    "capped": 0,
+    "input_tokens": 7971,
+    "output_tokens": 7154,
+    "combined_tokens": 15125
+  },
+  "ratings": {
+    "discovery": "7/10 Native introspection exposed the new compositor sockets and mesh normals, though an obsolete MixRGB node name broke the first query.",
+    "authoring": "8/10 Procedural ribbons, real facet lighting and pose interpolation fit together well, with substantial setup for premultiplied luminous edges.",
+    "iteration": "8/10 Selective frame proofs made spark overlap and late fade easy to tune, though suppressing facet noise took several sampling passes.",
+    "overall": "8/10 One script controlled the precise camera, lighting and recovery reliably once the compositor and sampling were configured."
+  },
+  "calls": [
+    {
+      "index": 1,
+      "op": "start",
+      "status": 0,
+      "input_tokens": 4,
+      "output_tokens": 1432
+    },
+    {
+      "index": 2,
+      "op": "run",
+      "status": 1,
+      "input_tokens": 165,
+      "output_tokens": 625
+    },
+    {
+      "index": 3,
+      "op": "run",
+      "status": 0,
+      "input_tokens": 199,
+      "output_tokens": 888
+    },
+    {
+      "index": 4,
+      "op": "run",
+      "status": 0,
+      "input_tokens": 137,
+      "output_tokens": 263
+    },
+    {
+      "index": 5,
+      "op": "put",
+      "status": 0,
+      "input_tokens": 4845,
+      "output_tokens": 8
+    },
+    {
+      "index": 6,
+      "op": "render",
+      "status": 0,
+      "input_tokens": 13,
+      "output_tokens": 311
+    },
+    {
+      "index": 7,
+      "op": "seen",
+      "status": 0,
+      "input_tokens": 5,
+      "output_tokens": 5
+    },
+    {
+      "index": 8,
+      "op": "edit",
+      "status": 0,
+      "input_tokens": 1340,
+      "output_tokens": 8
+    },
+    {
+      "index": 9,
+      "op": "render",
+      "status": 0,
+      "input_tokens": 29,
+      "output_tokens": 556
+    },
+    {
+      "index": 10,
+      "op": "seen",
+      "status": 0,
+      "input_tokens": 5,
+      "output_tokens": 5
+    },
+    {
+      "index": 11,
+      "op": "run",
+      "status": 0,
+      "input_tokens": 88,
+      "output_tokens": 1408
+    },
+    {
+      "index": 12,
+      "op": "edit",
+      "status": 0,
+      "input_tokens": 556,
+      "output_tokens": 8
+    },
+    {
+      "index": 13,
+      "op": "render",
+      "status": 0,
+      "input_tokens": 31,
+      "output_tokens": 572
+    },
+    {
+      "index": 14,
+      "op": "seen",
+      "status": 0,
+      "input_tokens": 5,
+      "output_tokens": 5
+    },
+    {
+      "index": 15,
+      "op": "run",
+      "status": 0,
+      "input_tokens": 36,
+      "output_tokens": 71
+    },
+    {
+      "index": 16,
+      "op": "edit",
+      "status": 0,
+      "input_tokens": 333,
+      "output_tokens": 8
+    },
+    {
+      "index": 17,
+      "op": "render",
+      "status": 0,
+      "input_tokens": 23,
+      "output_tokens": 366
+    },
+    {
+      "index": 18,
+      "op": "seen",
+      "status": 0,
+      "input_tokens": 5,
+      "output_tokens": 5
+    },
+    {
+      "index": 19,
+      "op": "render",
+      "status": 0,
+      "input_tokens": 39,
+      "output_tokens": 598
+    },
+    {
+      "index": 20,
+      "op": "seen",
+      "status": 0,
+      "input_tokens": 5,
+      "output_tokens": 5
+    },
+    {
+      "index": 21,
+      "op": "finish",
+      "status": 0,
+      "input_tokens": 108,
+      "output_tokens": 7
+    }
+  ]
+}

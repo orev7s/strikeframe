@@ -1,0 +1,255 @@
+{
+  "attempts": [
+    {
+      "tool": "fx",
+      "round": 0,
+      "warmup": true,
+      "cwd": "benchmarks/duel/fx",
+      "command": [
+        "fx",
+        "sequence",
+        "shot.fx",
+        "-o",
+        "$OUT/round-0/fx"
+      ],
+      "start_utc": "2026-12-26T22:10:46.255075+00:00",
+      "wall_s": 2.37138078,
+      "cpu_s": 4.867255999999999,
+      "status": 0,
+      "rgb_sha256": "4d8003cde8acbed2e3395cf1f4779a3b89c464ff0532339db60efd2cea7471ba",
+      "png_bytes": 7654338
+    },
+    {
+      "tool": "blender",
+      "round": 0,
+      "warmup": true,
+      "cwd": "benchmarks/duel/blender",
+      "command": [
+        "blender",
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "-t",
+        "4",
+        "-P",
+        "shot.py",
+        "--",
+        "$OUT/round-0/blender"
+      ],
+      "start_utc": "2026-12-26T22:10:48.626927+00:00",
+      "wall_s": 40.09798738,
+      "cpu_s": 144.093976,
+      "status": 0,
+      "rgb_sha256": "fe031786e0ec088e77680f408252ce4eced1a12361d051884a304b06312066b6",
+      "png_bytes": 7622533
+    },
+    {
+      "tool": "blender",
+      "round": 1,
+      "warmup": false,
+      "cwd": "benchmarks/duel/blender",
+      "command": [
+        "blender",
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "-t",
+        "4",
+        "-P",
+        "shot.py",
+        "--",
+        "$OUT/round-1/blender"
+      ],
+      "start_utc": "2026-12-26T22:11:28.725459+00:00",
+      "wall_s": 40.250555245,
+      "cpu_s": 145.30652600000002,
+      "status": 0,
+      "rgb_sha256": "fe031786e0ec088e77680f408252ce4eced1a12361d051884a304b06312066b6",
+      "png_bytes": 7622533
+    },
+    {
+      "tool": "fx",
+      "round": 1,
+      "warmup": false,
+      "cwd": "benchmarks/duel/fx",
+      "command": [
+        "fx",
+        "sequence",
+        "shot.fx",
+        "-o",
+        "$OUT/round-1/fx"
+      ],
+      "start_utc": "2026-12-26T22:12:08.976510+00:00",
+      "wall_s": 2.108961874,
+      "cpu_s": 4.63483100000002,
+      "status": 0,
+      "rgb_sha256": "4d8003cde8acbed2e3395cf1f4779a3b89c464ff0532339db60efd2cea7471ba",
+      "png_bytes": 7654338
+    },
+    {
+      "tool": "fx",
+      "round": 2,
+      "warmup": false,
+      "cwd": "benchmarks/duel/fx",
+      "command": [
+        "fx",
+        "sequence",
+        "shot.fx",
+        "-o",
+        "$OUT/round-2/fx"
+      ],
+      "start_utc": "2026-12-26T22:12:11.085891+00:00",
+      "wall_s": 2.525760416,
+      "cpu_s": 4.688607999999988,
+      "status": 0,
+      "rgb_sha256": "4d8003cde8acbed2e3395cf1f4779a3b89c464ff0532339db60efd2cea7471ba",
+      "png_bytes": 7654338
+    },
+    {
+      "tool": "blender",
+      "round": 2,
+      "warmup": false,
+      "cwd": "benchmarks/duel/blender",
+      "command": [
+        "blender",
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "-t",
+        "4",
+        "-P",
+        "shot.py",
+        "--",
+        "$OUT/round-2/blender"
+      ],
+      "start_utc": "2026-12-26T22:12:13.612084+00:00",
+      "wall_s": 41.380378891,
+      "cpu_s": 145.98783299999997,
+      "status": 0,
+      "rgb_sha256": "fe031786e0ec088e77680f408252ce4eced1a12361d051884a304b06312066b6",
+      "png_bytes": 7622533
+    },
+    {
+      "tool": "blender",
+      "round": 3,
+      "warmup": false,
+      "cwd": "benchmarks/duel/blender",
+      "command": [
+        "blender",
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "-t",
+        "4",
+        "-P",
+        "shot.py",
+        "--",
+        "$OUT/round-3/blender"
+      ],
+      "start_utc": "2026-12-26T22:12:54.992943+00:00",
+      "wall_s": 41.626037484,
+      "cpu_s": 146.64704300000005,
+      "status": 0,
+      "rgb_sha256": "fe031786e0ec088e77680f408252ce4eced1a12361d051884a304b06312066b6",
+      "png_bytes": 7622533
+    },
+    {
+      "tool": "fx",
+      "round": 3,
+      "warmup": false,
+      "cwd": "benchmarks/duel/fx",
+      "command": [
+        "fx",
+        "sequence",
+        "shot.fx",
+        "-o",
+        "$OUT/round-3/fx"
+      ],
+      "start_utc": "2026-12-26T22:13:36.619479+00:00",
+      "wall_s": 2.077826093,
+      "cpu_s": 4.6728950000000395,
+      "status": 0,
+      "rgb_sha256": "4d8003cde8acbed2e3395cf1f4779a3b89c464ff0532339db60efd2cea7471ba",
+      "png_bytes": 7654338
+    },
+    {
+      "tool": "fx",
+      "round": 4,
+      "warmup": false,
+      "cwd": "benchmarks/duel/fx",
+      "command": [
+        "fx",
+        "sequence",
+        "shot.fx",
+        "-o",
+        "$OUT/round-4/fx"
+      ],
+      "start_utc": "2026-12-26T22:13:38.697779+00:00",
+      "wall_s": 2.109895364,
+      "cpu_s": 4.780893999999876,
+      "status": 0,
+      "rgb_sha256": "4d8003cde8acbed2e3395cf1f4779a3b89c464ff0532339db60efd2cea7471ba",
+      "png_bytes": 7654338
+    },
+    {
+      "tool": "blender",
+      "round": 4,
+      "warmup": false,
+      "cwd": "benchmarks/duel/blender",
+      "command": [
+        "blender",
+        "-b",
+        "--factory-startup",
+        "--disable-autoexec",
+        "--python-exit-code",
+        "1",
+        "-t",
+        "4",
+        "-P",
+        "shot.py",
+        "--",
+        "$OUT/round-4/blender"
+      ],
+      "start_utc": "2026-12-26T22:13:40.808243+00:00",
+      "wall_s": 41.238096286,
+      "cpu_s": 146.24808199999995,
+      "status": 0,
+      "rgb_sha256": "fe031786e0ec088e77680f408252ce4eced1a12361d051884a304b06312066b6",
+      "png_bytes": 7622533
+    }
+  ],
+  "fx": {
+    "wall_s": {
+      "median": 2.109428619,
+      "minimum": 2.077826093,
+      "maximum": 2.525760416
+    },
+    "cpu_s": {
+      "median": 4.680751500000014,
+      "minimum": 4.63483100000002,
+      "maximum": 4.780893999999876
+    },
+    "all_rgb_equal": true
+  },
+  "blender": {
+    "wall_s": {
+      "median": 41.3092375885,
+      "minimum": 40.250555245,
+      "maximum": 41.626037484
+    },
+    "cpu_s": {
+      "median": 146.11795749999996,
+      "minimum": 145.30652600000002,
+      "maximum": 146.64704300000005
+    },
+    "all_rgb_equal": true
+  }
+}

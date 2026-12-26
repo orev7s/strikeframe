@@ -1,0 +1,11 @@
+round,tool,warmup,samples,hwm_kib
+0,fx,True,45,19168
+0,blender,True,764,389284
+1,blender,False,771,375136
+1,fx,False,40,19260
+2,fx,False,48,19388
+2,blender,False,797,375012
+3,blender,False,804,372200
+3,fx,False,40,18640
+4,fx,False,40,18872
+4,blender,False,794,371464
